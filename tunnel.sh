@@ -125,7 +125,11 @@ ask_days() {
 choose() {   # choose <file> <kolom-username> <fungsi-list>
   [[ -s $1 ]] || { warn "Belum ada akun."; return 1; }
   "$3"; echo
-  read -rp "Username: " U
+  read -rp "Nomor / username: " U || return 1
+  if [[ $U =~ ^[0-9]+$ ]]; then
+    U=$(awk -F'|' -v kc="$2" -v n="$U" 'NF{i++; if(i==n){print $kc; exit}}' "$1")
+    [[ -n $U ]] || { err "Nomor tidak ada."; return 1; }
+  fi
   db_has "$1" "$2" "$U" || { err "Akun tidak ditemukan."; return 1; }
 }
 new_exp() {   # new_exp <exp_lama> <hari>
@@ -165,7 +169,7 @@ ssh_add() {
   read -rp "Batas login bersamaan [$DEFAULT_LIMIT]: " lim
   lim=${lim:-$DEFAULT_LIMIT}; [[ $lim =~ ^[0-9]+$ ]] || lim=$DEFAULT_LIMIT
   exp=$(date -d "+$D days" +%F)
-  useradd -M -s /usr/sbin/nologin -e "$exp" "$u" || { err "useradd gagal."; return; }
+  useradd -M -s /usr/sbin/nologin -G "${TUNNEL_GROUP:-tunnel}" -e "$exp" "$u" || { err "useradd gagal."; return; }
   echo "$u:$p" | chpasswd
   echo "$u|$exp|$lim|active" >> "$SSHDB"
   evt "Akun SSH dibuat: $u (exp $exp, limit $lim)"
@@ -173,11 +177,12 @@ ssh_add() {
 }
 
 ssh_list() {
-  printf "${C}%-16s %-12s %-6s %-10s${N}\n" USERNAME KADALUARSA LIMIT STATUS
-  local u exp lim st
+  printf "${C}%-3s %-16s %-10s %-3s %-6s${N}\n" NO USERNAME KADALUARSA LIM STATUS
+  local u exp lim st n=0
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
-    printf "%-16s %-12s %-6s %-10s\n" "$u" "$exp" "$lim" "$st"
+    n=$((n + 1))
+    printf "%-3s %-16s %-10s %-3s %-6s\n" "$n" "$u" "$exp" "$lim" "$st"
   done < "$SSHDB"
 }
 
@@ -361,11 +366,13 @@ xray_add() {
 
 xray_list() {
   xray_collect
-  printf "${C}%-8s %-16s %-12s %-9s %s${N}\n" PROTO USERNAME KADALUARSA STATUS "PAKAI / KUOTA"
-  local p u s exp st q used
+  printf "${C}%-3s %-16s %-6s %-6s${N}\n" NO USERNAME PROTO STATUS
+  local p u s exp st q used n=0
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u ]] && continue
-    printf "%-8s %-16s %-12s %-9s %s\n" "$p" "$u" "$exp" "$st" "$(qtxt "$q" "$used")"
+    n=$((n + 1))
+    printf "%-3s %-16s %-6s %-6s\n" "$n" "$u" "$p" "$st"
+    printf "    exp %s  %s\n" "$exp" "$(qtxt "$q" "$used")"
   done < "$XDB"
 }
 
@@ -572,11 +579,51 @@ setup_dropbear() {
   cat > /etc/default/dropbear <<EOF
 NO_START=0
 DROPBEAR_PORT=${DB_PORTS[0]}
-DROPBEAR_EXTRA_ARGS="-p ${DB_PORTS[1]}"
+DROPBEAR_EXTRA_ARGS="-p ${DB_PORTS[1]} -w"
 DROPBEAR_BANNER=""
 EOF
   grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
   systemctl enable dropbear; systemctl restart dropbear
+  mkdir -p /etc/fail2ban/jail.d
+  cat > /etc/fail2ban/jail.d/tunnel-dropbear.local <<EOF
+[dropbear]
+enabled = true
+port    = ${DB_PORTS[0]},${DB_PORTS[1]}
+EOF
+  systemctl restart fail2ban 2>/dev/null || true
+}
+
+secure_data() {   # batasi izin berkas data (berisi UUID/password)
+  chmod 700 "$BASE"
+  chmod 600 "$SSHDB" "$XDB" 2>/dev/null
+  [[ -f $CONF ]] && chmod 600 "$CONF"
+  return 0
+}
+
+TUNNEL_GROUP=tunnel   # hanya anggota grup ini yang boleh login SSH dengan password
+
+setup_sshd_group() {
+  getent group "$TUNNEL_GROUP" >/dev/null || groupadd "$TUNNEL_GROUP"
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/99-tunnel.conf <<EOF
+# Password login HANYA untuk akun tunnel; pengaturan global sshd tidak diubah.
+Match Group $TUNNEL_GROUP
+    PasswordAuthentication yes
+    AllowTcpForwarding yes
+EOF
+  grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
+  if sshd -t; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd
+  else
+    err "Konfigurasi sshd tidak valid, 99-tunnel.conf dihapus."
+    rm -f /etc/ssh/sshd_config.d/99-tunnel.conf; return 1
+  fi
+  # akun v1 yang sudah ada ikut dimasukkan ke grup
+  local u
+  while IFS='|' read -r u _; do
+    [[ -n $u ]] && id "$u" &>/dev/null && usermod -aG "$TUNNEL_GROUP" "$u"
+  done < "$SSHDB"
+  return 0
 }
 
 open_firewall() {
@@ -615,6 +662,7 @@ install_all() {
 
   mkdir -p "$BASE" /var/www/certbot; touch "$SSHDB" "$XDB" "$LOG"
   conf_set DOMAIN "$DOMAIN"; conf_set EMAIL "$EMAIL"
+  secure_data
 
   msg "Memasang Xray-core..."
   bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install \
@@ -643,13 +691,7 @@ EOF
   chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 
   msg "Mengatur OpenSSH & Dropbear..."
-  mkdir -p /etc/ssh/sshd_config.d
-  cat > /etc/ssh/sshd_config.d/99-tunnel.conf <<'EOF'
-PasswordAuthentication yes
-AllowTcpForwarding yes
-EOF
-  grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
-  sshd -t && { systemctl reload ssh 2>/dev/null || systemctl reload sshd; }
+  setup_sshd_group || { err "Gagal mengatur OpenSSH."; exit 1; }
   systemctl enable --now fail2ban
   setup_dropbear || warn "Dropbear gagal dipasang (dilewati)."
 
@@ -696,7 +738,7 @@ upgrade_all() {
   [[ -n $DOMAIN && -f $XCFG ]] || { err "Instalasi v1 tidak ditemukan. Jalankan: bash $0 install"; exit 1; }
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y; apt-get install -y curl jq util-linux
-  touch "$SSHDB" "$XDB" "$LOG"; chmod 600 "$CONF"
+  touch "$SSHDB" "$XDB" "$LOG"; secure_data
 
   msg "Memperbarui Nginx (SSH-WS + X-Forwarded-For)..."
   cp -a "$NGINX_CONF" "$NGINX_CONF.bak"
@@ -707,6 +749,8 @@ upgrade_all() {
   msg "Memperbarui Xray (stats API + SSH-WS)..."
   xray_patch || { err "Gagal memperbarui Xray (konfigurasi lama dipertahankan)."; exit 1; }
 
+  msg "Membatasi login password SSH ke grup $TUNNEL_GROUP..."
+  setup_sshd_group || warn "Pengaturan sshd dilewati."
   msg "Memasang Dropbear..."
   setup_dropbear || warn "Dropbear gagal dipasang (dilewati)."
   open_firewall
@@ -858,6 +902,7 @@ menu_block() {
   local tg="Telegram"; [[ -n ${TG_TOKEN:-} ]] && tg+=" (aktif)"
   printf " ${C}[1]${N} %-16s${C}[3]${N} %s\n" "Akun SSH"  "Status layanan"
   printf " ${C}[2]${N} %-16s${C}[4]${N} %s\n" "Akun Xray" "$tg"
+  printf " ${C}[5]${N} %-16s${C}[6]${N} %s\n" "Restart layanan" "Backup/Restore"
   printf " ${C}[0]${N} Keluar\n"
 }
 
@@ -874,6 +919,152 @@ svc_status() {
   echo " Telegram   : $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
 }
 
+# Jalankan fungsi dengan kunci yang sama dengan cron. TMOUT membuat prompt
+# yang dibiarkan menggantung kedaluwarsa (3 menit) agar kunci tidak tertahan.
+locked() { ( TMOUT=180; flock 9; "$@" ) 9>/var/lock/tunnel.lock; }
+
+# ---------------------------------------------------------------------
+#  Restart layanan
+# ---------------------------------------------------------------------
+svc_restart_one() {   # xray | nginx | ssh | dropbear
+  case $1 in
+    xray)     xray_collect; systemctl restart xray;;
+    nginx)    nginx -t >/dev/null 2>&1 || { err "Konfigurasi Nginx error, restart dibatalkan."; return 1; }
+              systemctl restart nginx;;
+    ssh)      sshd -t || { err "Konfigurasi sshd error, reload dibatalkan."; return 1; }
+              systemctl reload ssh 2>/dev/null || systemctl reload sshd;;
+    dropbear) systemctl restart dropbear;;
+  esac
+  if svc_up "$1"; then msg "$1: aktif"; else err "$1: tidak aktif. Cek: journalctl -u $1 -n 30"; fi
+  log "Layanan $1 di-restart"
+}
+
+svc_restart() {
+  local c s
+  echo " 1) Xray        2) Nginx"
+  echo " 3) SSH (reload, sesi tetap)"
+  echo " 4) Dropbear    5) Semua"
+  read -rp "Pilih: " c || return
+  case $c in
+    1) svc_restart_one xray;;
+    2) svc_restart_one nginx;;
+    3) svc_restart_one ssh;;
+    4) svc_restart_one dropbear;;
+    5) for s in xray nginx ssh dropbear; do svc_restart_one "$s"; done;;
+    *) return;;
+  esac
+  if [[ $c == 1 || $c == 4 || $c == 5 ]]; then
+    warn "Koneksi Xray/Dropbear yang berjalan terputus sebentar."
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------
+#  Backup & restore
+#  Isi backup: tunnel.conf, ssh.db, xray.db, dan hash password akun SSH.
+#  Klien Xray dibangun ulang dari xray.db, jadi config.json tidak disalin
+#  (aman dipulihkan ke VPS baru yang sudah di-install).
+# ---------------------------------------------------------------------
+backup_make() {   # backup_make <awalan-nama>  -> cetak path file
+  local ts dir out u h
+  ts=$(date +%Y%m%d-%H%M%S); dir=$(mktemp -d); out=/root/$1-$ts.tgz
+  mkdir -p "$dir/tunnel"
+  cp -a "$CONF" "$SSHDB" "$XDB" "$dir/tunnel/" 2>/dev/null
+  : > "$dir/ssh-shadow.txt"
+  while IFS='|' read -r u _; do
+    [[ -z $u ]] && continue
+    h=$(getent shadow "$u" | cut -d: -f2)
+    [[ -n $h ]] && printf '%s:%s\n' "$u" "$h" >> "$dir/ssh-shadow.txt"
+  done < "$SSHDB"
+  ( umask 077; tar -czf "$out" -C "$dir" . ) && chmod 600 "$out"
+  rm -rf "$dir"; echo "$out"
+}
+
+xray_rebuild_clients() {   # isi ulang klien tiap inbound dari xray.db (akun aktif saja)
+  local arr
+  arr=$(jq -Rn '[inputs | split("|") | select(length >= 5 and .[4] == "active") | {p:.[0], u:.[1], s:.[2]}]' "$XDB") || return 1
+  xray_mutate --argjson a "$arr" '
+    .inbounds |= map(
+      if   .tag == "vless-ws"  then .settings.clients = [ $a[] | select(.p == "vless")  | {id:.s, email:.u} ]
+      elif .tag == "vmess-ws"  then .settings.clients = [ $a[] | select(.p == "vmess")  | {id:.s, alterId:0, email:.u} ]
+      elif .tag == "trojan-ws" then .settings.clients = [ $a[] | select(.p == "trojan") | {password:.s, email:.u} ]
+      else . end)'
+}
+
+restore_backup() {
+  local -a files rows; local i pick f tmp u exp lim st h r
+  mapfile -t files < <(ls -1t /root/tunnel-backup-*.tgz 2>/dev/null | head -10)
+  if (( ${#files[@]} > 0 )); then
+    for i in "${!files[@]}"; do echo " $((i + 1))) ${files[$i]##*/}"; done
+  else
+    echo " (belum ada backup di /root)"
+  fi
+  read -rp "Nomor atau path file backup: " pick || return
+  f=""
+  if [[ $pick =~ ^[0-9]+$ ]]; then (( pick >= 1 )) && f=${files[pick-1]:-}; else f=$pick; fi
+  [[ -f $f ]] || { err "File backup tidak ditemukan."; return; }
+
+  if tar -tzf "$f" 2>/dev/null | grep -qE '(^/|(^|/)\.\.(/|$))'; then err "Isi backup tidak aman."; return; fi
+  tmp=$(mktemp -d)
+  if ! tar -xzf "$f" -C "$tmp" --no-same-owner 2>/dev/null \
+     || [[ ! -f $tmp/tunnel/ssh.db || ! -f $tmp/tunnel/xray.db || ! -f $tmp/ssh-shadow.txt ]]; then
+    rm -rf "$tmp"; err "Berkas backup rusak atau bukan backup Tunnel Manager."; return
+  fi
+  if ! awk -F'|' 'NF && NF < 4 {b=1} END{exit b}' "$tmp/tunnel/ssh.db" \
+     || ! awk -F'|' 'NF && NF < 5 {b=1} END{exit b}' "$tmp/tunnel/xray.db"; then
+    rm -rf "$tmp"; err "Format database di backup tidak valid."; return
+  fi
+
+  warn "Restore MENGGANTI semua akun SSH & Xray saat ini dengan isi backup."
+  read -rp "Lanjut? [y/N]: " r; [[ $r == [yY] ]] || { rm -rf "$tmp"; return; }
+
+  msg "Backup kondisi saat ini: $(backup_make tunnel-prerestore)"
+  xray_collect                                   # buang counter yang masih di memori
+
+  mapfile -t rows < "$SSHDB"                     # hapus akun SSH yang tidak ada di backup
+  for r in "${rows[@]}"; do
+    IFS='|' read -r u _ <<<"$r"; [[ -z $u ]] && continue
+    db_has "$tmp/tunnel/ssh.db" 1 "$u" || ssh_del_core "$u"
+  done
+
+  install -m 600 "$tmp/tunnel/ssh.db" "$SSHDB"
+  install -m 600 "$tmp/tunnel/xray.db" "$XDB"
+
+  while IFS='|' read -r u exp lim st; do         # buat ulang akun SSH + password lama
+    [[ -z $u ]] && continue
+    h=$(awk -F: -v u="$u" '$1==u{print substr($0, length(u) + 2); exit}' "$tmp/ssh-shadow.txt")
+    if id "$u" &>/dev/null; then
+      usermod -aG "$TUNNEL_GROUP" "$u"; chage -E "$exp" "$u"
+    else
+      useradd -M -s /usr/sbin/nologin -G "$TUNNEL_GROUP" -e "$exp" "$u" || { warn "Gagal membuat $u"; continue; }
+    fi
+    [[ -n $h ]] && echo "$u:$h" | chpasswd -e
+    if [[ $st == locked ]]; then
+      [[ $h == '!'* ]] || usermod -L "$u"
+    else
+      usermod -U "$u" 2>/dev/null
+    fi
+  done < "$SSHDB"
+
+  xray_rebuild_clients || warn "Klien Xray gagal dibangun ulang; periksa config dan jalankan restore lagi."
+  rm -rf "$tmp"
+  evt "Restore backup: ${f##*/}"
+  msg "Restore selesai."
+}
+
+backup_menu() {
+  local c out
+  echo " 1) Buat backup   2) Restore dari backup"
+  read -rp "Pilih: " c || return
+  case $c in
+    1) out=$(backup_make tunnel-backup)
+       msg "Backup tersimpan: $out"
+       warn "Berisi password & UUID akun. Simpan aman, jangan dibagikan.";;
+    2) restore_backup;;
+  esac
+  return 0
+}
+
 submenu() {   # prefix judul label-menu-8
   local p=$1 t=$2 l8=$3 c act
   while true; do
@@ -884,14 +1075,14 @@ submenu() {   # prefix judul label-menu-8
     printf " ${C}[3]${N} %-17s${C}[7]${N} %s\n" "Cek user login" "Hapus akun"
     printf " ${C}[4]${N} %-17s${C}[8]${N} %s\n" "Perpanjang"     "$l8"
     printf " ${C}[0]${N} Kembali\n\n"
-    read -rp " Pilih: " c
+    read -rp " Pilih: " c || exit 0
     act=""
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
       5) act=lock;; 6) act=unlock;; 7) act=del;; 8) act=extra;; 0) return;;
     esac
     [[ -z $act ]] && continue
-    ( flock 9; "${p}_$act" ) 9>/var/lock/tunnel.lock
+    locked "${p}_$act"
     echo; pause
   done
 }
@@ -903,12 +1094,14 @@ main_menu() {
     dashboard
     menu_block
     echo
-    read -rp " Pilih: " c
+    read -rp " Pilih: " c || exit 0
     case $c in
       1) submenu ssh  "AKUN SSH"  "Batas login";;
       2) submenu xray "AKUN XRAY" "Atur kuota";;
       3) svc_status; echo; pause;;
       4) tg_setup; echo; pause;;
+      5) locked svc_restart; echo; pause;;
+      6) locked backup_menu; echo; pause;;
       0) exit 0;;
     esac
   done

@@ -98,6 +98,22 @@ tersebut, lalu masukkan token dan chat ID. Notifikasi dikirim saat akun dibuat,
 diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login terlampaui,
 serta pengingat satu hari sebelum akun kadaluarsa.
 
+### Restart layanan dan backup
+
+Menu **5) Restart layanan** me-restart Xray, Nginx, Dropbear, atau me-reload SSH
+(sesi SSH yang berjalan tetap hidup). Konfigurasi Nginx dan sshd diuji dulu sebelum dipakai.
+
+Menu **6) Backup/Restore**:
+
+- **Backup** membuat `/root/tunnel-backup-<waktu>.tgz` (izin `600`) berisi daftar akun SSH
+  dan Xray beserta hash password akun SSH. Berkas ini berisi data sensitif; simpan dengan aman.
+- **Restore** mengganti semua akun saat ini dengan isi backup, membuat ulang user SSH dengan
+  password lamanya, dan membangun ulang klien Xray dari database. Sebelum menimpa, script
+  otomatis membuat `tunnel-prerestore-<waktu>.tgz` sebagai cadangan kondisi saat ini.
+- Untuk pindah ke VPS baru: jalankan `bash tunnel.sh install` dulu, baru restore.
+
+Di menu akun, pilih akun cukup dengan **nomor** dari daftar atau dengan username.
+
 ### Contoh sambungan klien
 
 - **Xray**: salin link `vless://`, `vmess://`, atau `trojan://` yang ditampilkan saat akun
