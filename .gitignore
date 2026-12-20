@@ -1,0 +1,7 @@
+# Data yang dibuat di VPS saat script berjalan - JANGAN di-commit
+*.db
+*.bak
+*.log
+tunnel.conf
+config.json
+.tgonce
