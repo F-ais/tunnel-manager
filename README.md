@@ -23,6 +23,7 @@ notifikasi Telegram.
 | Kuota trafik per akun | – | ✔ |
 | Hapus otomatis akun kadaluarsa (cron, tiap 5 menit) | ✔ | ✔ |
 | Notifikasi Telegram | ✔ | ✔ |
+| Dasbor ringkasan di menu utama | ✔ | ✔ |
 
 Layanan yang dipasang:
 
@@ -73,13 +74,22 @@ Akun lama tetap berfungsi; kuota akun lama otomatis menjadi tanpa batas.
 ## Penggunaan
 
 ```
-tunnel            # menu interaktif
+tunnel            # menu interaktif (dengan dasbor ringkasan di bagian atas)
+tunnel info       # tampilkan dasbor saja, lalu keluar
 tunnel cron       # dipanggil otomatis oleh cron (tidak perlu dijalankan manual)
 ```
 
-Menu akun (sama untuk SSH dan Xray): buat, daftar, cek login, perpanjang, kunci,
-buka kunci, hapus. Menu ke-8 untuk SSH mengubah batas login bersamaan; untuk Xray
-mengatur kuota (atur baru, tambah, reset pemakaian).
+Dasbor di menu utama menampilkan:
+
+- **Bar penggunaan** CPU, RAM, dan Disk (hijau di bawah 70%, kuning di bawah 90%, merah di atasnya)
+- OS, domain, IP, uptime, dan sisa masa berlaku sertifikat TLS
+- Status layanan (hijau = aktif, merah = mati)
+- **Tabel akun** SSH dan Xray: total, aktif, terkunci, kuota habis, dan jumlah yang sedang online
+- **Bagian peringatan** yang hanya muncul saat perlu: sertifikat TLS hampir habis, layanan mati,
+  akun yang kadaluarsa dalam 3 hari, serta kuota Xray yang terpakai 90% atau sudah habis
+
+Tampilan menyesuaikan lebar terminal: ringkas (42 kolom) untuk HP portrait, dan lebih lebar
+untuk layar landscape atau PC (64 kolom ke atas).
 
 ### Telegram
 
