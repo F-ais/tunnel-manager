@@ -250,10 +250,12 @@ ssh_extra() {   # ubah batas login bersamaan
 #  XRAY
 # =====================================================================
 xray_mutate() {   # argumen = argumen jq (filter di paling akhir)
-  local tmp; tmp=$(mktemp)
+  local tmp out; tmp=$(mktemp --suffix=.json)   # Xray menentukan format dari ekstensi
   if ! jq "$@" "$XCFG" > "$tmp"; then rm -f "$tmp"; err "jq gagal."; return 1; fi
-  if ! xray run -test -config "$tmp" >/dev/null 2>&1; then
-    rm -f "$tmp"; err "Konfigurasi baru tidak valid, perubahan dibatalkan."; return 1
+  if ! out=$(xray run -test -config "$tmp" 2>&1); then
+    rm -f "$tmp"; err "Konfigurasi baru tidak valid, perubahan dibatalkan."
+    grep -v 'Warning' <<<"$out" | tail -n 3 >&2
+    return 1
   fi
   xray_collect                     # simpan pemakaian sebelum restart (counter ada di memori)
   cp -a "$XCFG" "$XCFG.bak"; install -m 644 "$tmp" "$XCFG"; rm -f "$tmp"
