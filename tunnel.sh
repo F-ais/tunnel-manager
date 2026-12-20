@@ -13,11 +13,12 @@
 #    bash tunnel.sh install   pasang semua layanan (sekali saja)
 #    bash tunnel.sh upgrade   naikkan instalasi v1 ke v2 (akun tetap aman)
 #    tunnel                   buka menu
+#    tunnel info              tampilkan dasbor ringkasan saja
 #    tunnel cron              dipanggil otomatis tiap 5 menit
 # =====================================================================
 set -u
 
-VERSION=2.0
+VERSION=2.2
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -716,19 +717,159 @@ upgrade_all() {
 # =====================================================================
 #  MENU
 # =====================================================================
+svc_up() {   # svc_up <nama-layanan>
+  systemctl is-active --quiet "$1" 2>/dev/null \
+    || { [[ $1 == ssh ]] && systemctl is-active --quiet sshd 2>/dev/null; }
+}
+
+pubip() {   # IP publik, di-cache 24 jam
+  local f=$BASE/.pubip
+  if [[ ! -s $f ]] || [[ -n $(find "$f" -mmin +1440 2>/dev/null) ]]; then
+    curl -s4 -m 3 ifconfig.me > "$f.tmp" 2>/dev/null && [[ -s $f.tmp ]] && mv "$f.tmp" "$f"
+    rm -f "$f.tmp"
+  fi
+  cat "$f" 2>/dev/null || echo "-"
+}
+
+cert_days() {   # sisa hari sertifikat TLS
+  local f=/etc/letsencrypt/live/$DOMAIN/fullchain.pem e
+  [[ -n $DOMAIN && -f $f ]] || { echo "-"; return; }
+  e=$(openssl x509 -enddate -noout -in "$f" 2>/dev/null | cut -d= -f2)
+  [[ -n $e ]] && echo $(( ($(date -d "$e" +%s) - $(date +%s)) / 86400 )) || echo "-"
+}
+
+term_w() {   # lebar terminal
+  local c; c=$(tput cols 2>/dev/null)
+  [[ $c =~ ^[0-9]+$ ]] || c=${COLUMNS:-44}
+  [[ $c =~ ^[0-9]+$ ]] || c=44
+  echo "$c"
+}
+ui_w() { if (( $(term_w) >= 64 )); then echo 58; else echo 42; fi; }   # lebar isi: ringkas / lebar
+
+center() {   # center <teks> <lebar>
+  local t=$1 w=$2 l; l=$(( (w - ${#t}) / 2 ))
+  printf "%*s%s%*s" "$l" "" "$t" $(( w - l - ${#t} )) ""
+}
+rule() { printf '%s' "$C"; printf '─%.0s' $(seq 1 "$1"); printf '%s\n' "$N"; }
+banner() {   # banner <lebar> <judul> [subjudul]
+  local b; b=$(printf '═%.0s' $(seq 1 "$1"))
+  echo -e "${C}╔${b}╗${N}"
+  echo -e "${C}║${Y}$(center "$2" "$1")${C}║${N}"
+  [[ -n ${3:-} ]] && echo -e "${C}║${N}$(center "$3" "$1")${C}║${N}"
+  echo -e "${C}╚${b}╝${N}"
+}
+mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
+  local p=${1:-0} w=${2:-10} f i col out=""
+  (( p < 0 )) && p=0; (( p > 100 )) && p=100
+  f=$(( (p * w + 50) / 100 ))
+  if (( p >= 90 )); then col=$R; elif (( p >= 70 )); then col=$Y; else col=$G; fi
+  out+=$col; for ((i=0; i<f; i++)); do out+="█"; done
+  out+=$'\e[90m'; for ((i=f; i<w; i++)); do out+="░"; done; out+=$N
+  printf '%s' "$out"
+}
+exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluarsa <= 3 hari
+  local now t3 u e dd out=""
+  now=$(today); t3=$(date -d "+3 days" +%F)
+  while IFS='|' read -r u e; do
+    dd=$(( ( $(date -d "$e" +%s) - $(date -d "$now" +%s) ) / 86400 ))
+    if (( dd <= 1 )); then out+="$u (besok), "; else out+="$u ($dd hari), "; fi
+  done < <(awk -F'|' -v uc="$2" -v ec="$3" -v t="$now" -v d="$t3" 'NF && $ec>t && $ec<=d {print $uc"|"$ec}' "$1" 2>/dev/null)
+  echo "${out%, }"
+}
+
+dashboard() {
+  local W BW os up cores load1 cpu ram_u ram_t ram_p disk_u disk_t disk_p ip cd cdc sv svc since w t first
+  local s_tot s_act s_lock x_tot x_act x_lock x_quota on_ssh on_x
+  local -a warns=()
+  W=$(ui_w); if (( W >= 58 )); then BW=20; else BW=10; fi
+
+  os=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")
+  up=$(uptime -p 2>/dev/null | sed 's/^up //')
+  cores=$(nproc 2>/dev/null || echo 1)
+  load1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
+  cpu=$(awk -v l="${load1:-0}" -v c="${cores:-1}" 'BEGIN{p=int(l*100/c); if(p>100)p=100; print p}')
+  read -r ram_u ram_t < <(free -m 2>/dev/null | awk '/^Mem:/{print $3,$2}')
+  ram_p=$(( ${ram_t:-0} > 0 ? ${ram_u:-0} * 100 / ram_t : 0 ))
+  read -r disk_u disk_t disk_p < <(df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5); print $3,$2,$5}')
+  ip=$(pubip)
+  cd=$(cert_days)
+  if [[ $cd =~ ^-?[0-9]+$ ]]; then
+    if   (( cd <= 14 )); then cdc="${R}${cd} hari lagi${N}"
+    elif (( cd <= 30 )); then cdc="${Y}${cd} hari lagi${N}"
+    else                      cdc="${G}${cd} hari lagi${N}"; fi
+  else cdc="-"; fi
+
+  read -r s_tot s_act s_lock < <(awk -F'|' 'NF{t++; if($4=="active")a++; if($4=="locked")l++} END{print t+0,a+0,l+0}' "$SSHDB" 2>/dev/null)
+  read -r x_tot x_act x_lock x_quota < <(awk -F'|' 'NF{t++; if($5=="active")a++; if($5=="locked")l++; if($5=="quota")q++} END{print t+0,a+0,l+0,q+0}' "$XDB" 2>/dev/null)
+  on_ssh=$(ps -eo user:32=,args= 2>/dev/null | awk -v db="$SSHDB" '
+    BEGIN{while((getline l < db)>0){split(l,a,"|"); u[a[1]]=1}}
+    ($1 in u) && ($2 ~ /^sshd(-session)?:$/ || $2 ~ /dropbear/){o[$1]=1}
+    END{n=0; for(k in o)n++; print n}')
+  since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
+  on_x=$(tail -n 20000 "$XLOG" 2>/dev/null | awk -v s="$since" '
+    (($1" "$2) >= s) && $(NF-1)=="email:" {o[$NF]=1}
+    END{n=0; for(k in o)n++; print n}')
+
+  # ---- tampilan ----
+  banner "$W" "TUNNEL MANAGER  v$VERSION" "${DOMAIN:--} | ${ip:--}"
+  echo " ${os:-?} • ${up:--}"
+  printf " %-5s %s %3d%%  load %s (%s core)\n" "CPU"  "$(mkbar "$cpu" "$BW")" "$cpu" "${load1:--}" "$cores"
+  printf " %-5s %s %3d%%  %s\n" "RAM"  "$(mkbar "$ram_p" "$BW")" "$ram_p" \
+         "$(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
+  printf " %-5s %s %3d%%  %s\n" "DISK" "$(mkbar "${disk_p:-0}" "$BW")" "${disk_p:-0}" \
+         "$(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
+  echo -e " TLS   $cdc"
+  rule "$W"
+  svc=""
+  for sv in ssh dropbear nginx xray cron; do
+    if svc_up "$sv"; then svc+="${G}●${N} $sv  "; else svc+="${R}●${N} $sv  "; fi
+  done
+  echo -e " $svc"
+  rule "$W"
+  printf " ${C}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
+  printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
+  printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
+  rule "$W"
+
+  # ---- peringatan (hanya tampil jika ada) ----
+  if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then
+    if (( cd < 0 )); then warns+=("Sertifikat TLS sudah kadaluarsa!"); else warns+=("Sertifikat TLS tinggal $cd hari"); fi
+  fi
+  for sv in ssh dropbear nginx xray cron; do svc_up "$sv" || warns+=("Layanan $sv mati"); done
+  t=$(exp_soon "$SSHDB" 1 2); [[ -n $t ]] && warns+=("SSH hampir kadaluarsa: $t")
+  t=$(exp_soon "$XDB" 2 4);   [[ -n $t ]] && warns+=("Xray hampir kadaluarsa: $t")
+  t=$(awk -F'|' '$5=="active" && $6+0>0 {p=int($7*100/$6); if(p>=90) printf "%s (%d%%), ", $2, p}' "$XDB" 2>/dev/null)
+  [[ -n $t ]] && warns+=("Xray kuota hampir habis: ${t%, }")
+  t=$(awk -F'|' '$5=="quota"{printf "%s, ", $2}' "$XDB" 2>/dev/null)
+  [[ -n $t ]] && warns+=("Xray kuota habis: ${t%, }")
+  if (( ${#warns[@]} > 0 )); then
+    echo -e " ${Y}⚠ PERHATIAN${N}"
+    for w in "${warns[@]}"; do
+      first=1
+      while IFS= read -r t; do
+        if (( first )); then echo -e " ${R}•${N} $t"; first=0; else echo "   $t"; fi
+      done < <(fold -s -w $((W - 3)) <<<"$w")
+    done
+    rule "$W"
+  fi
+}
+
+menu_block() {
+  local tg="Telegram"; [[ -n ${TG_TOKEN:-} ]] && tg+=" (aktif)"
+  printf " ${C}[1]${N} %-16s${C}[3]${N} %s\n" "Akun SSH"  "Status layanan"
+  printf " ${C}[2]${N} %-16s${C}[4]${N} %s\n" "Akun Xray" "$tg"
+  printf " ${C}[0]${N} Keluar\n"
+}
+
 svc_status() {
   local s
   for s in ssh dropbear nginx xray cron fail2ban; do
-    if systemctl is-active --quiet "$s" 2>/dev/null || { [[ $s == ssh ]] && systemctl is-active --quiet sshd; }; then
-      printf " %-10s ${G}aktif${N}\n" "$s"
-    else
-      printf " %-10s ${R}mati${N}\n" "$s"
-    fi
+    if svc_up "$s"; then printf " %-10s ${G}aktif${N}\n" "$s"; else printf " %-10s ${R}mati${N}\n" "$s"; fi
   done
   echo " Versi      : $VERSION"
   echo " Domain     : $DOMAIN"
   echo " Port SSH   : $(ssh_port)   Dropbear: ${DB_PORTS[*]}"
-  echo " Sertifikat : $(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" 2>/dev/null | cut -d= -f2)"
+  echo " Sertifikat : $(cert_days) hari lagi"
   echo " Akun SSH   : $(grep -c . "$SSHDB")   Akun Xray: $(grep -c . "$XDB")"
   echo " Telegram   : $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
 }
@@ -737,17 +878,13 @@ submenu() {   # prefix judul label-menu-8
   local p=$1 t=$2 l8=$3 c act
   while true; do
     clear
-    echo -e "${C}===== $t =====${N}"
-    echo " 1) Buat akun"
-    echo " 2) Daftar akun"
-    echo " 3) Cek user login"
-    echo " 4) Perpanjang akun"
-    echo " 5) Kunci akun"
-    echo " 6) Buka kunci akun"
-    echo " 7) Hapus akun"
-    echo " 8) $l8"
-    echo " 0) Kembali"
-    read -rp "Pilih: " c
+    banner "$(ui_w)" "$t"
+    printf " ${C}[1]${N} %-17s${C}[5]${N} %s\n" "Buat akun"      "Kunci akun"
+    printf " ${C}[2]${N} %-17s${C}[6]${N} %s\n" "Daftar akun"    "Buka kunci"
+    printf " ${C}[3]${N} %-17s${C}[7]${N} %s\n" "Cek user login" "Hapus akun"
+    printf " ${C}[4]${N} %-17s${C}[8]${N} %s\n" "Perpanjang"     "$l8"
+    printf " ${C}[0]${N} Kembali\n\n"
+    read -rp " Pilih: " c
     act=""
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
@@ -763,16 +900,13 @@ main_menu() {
   local c
   while true; do
     clear
-    echo -e "${C}====== TUNNEL MANAGER v$VERSION ======${N}"
-    echo " 1) Kelola akun SSH"
-    echo " 2) Kelola akun Xray"
-    echo " 3) Status layanan"
-    echo " 4) Notifikasi Telegram"
-    echo " 0) Keluar"
-    read -rp "Pilih: " c
+    dashboard
+    menu_block
+    echo
+    read -rp " Pilih: " c
     case $c in
-      1) submenu ssh  "AKUN SSH"  "Ubah batas login bersamaan";;
-      2) submenu xray "AKUN XRAY" "Atur kuota trafik";;
+      1) submenu ssh  "AKUN SSH"  "Batas login";;
+      2) submenu xray "AKUN XRAY" "Atur kuota";;
       3) svc_status; echo; pause;;
       4) tg_setup; echo; pause;;
       0) exit 0;;
@@ -785,10 +919,11 @@ main() {
     install) install_all;;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
+    info)    need_root; load_conf; dashboard;;
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install|upgrade|menu|cron}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|cron}"; exit 1;;
   esac
 }
 
