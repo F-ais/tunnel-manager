@@ -905,6 +905,7 @@ menu_block() {
   printf " ${C}[1]${N} %-16s${C}[3]${N} %s\n" "Akun SSH"  "Status layanan"
   printf " ${C}[2]${N} %-16s${C}[4]${N} %s\n" "Akun Xray" "$tg"
   printf " ${C}[5]${N} %-16s${C}[6]${N} %s\n" "Restart layanan" "Backup/Restore"
+  printf " ${C}[7]${N} %s\n" "Perbaiki izin Xray"
   printf " ${C}[0]${N} Keluar\n"
 }
 
@@ -928,6 +929,25 @@ locked() { ( TMOUT=180; flock 9; "$@" ) 9>/var/lock/tunnel.lock; }
 # ---------------------------------------------------------------------
 #  Restart layanan
 # ---------------------------------------------------------------------
+# ---------------------------------------------------------------------
+#  Perbaiki izin Xray (config & log harus bisa dibaca user "nobody")
+# ---------------------------------------------------------------------
+xray_fix_perms() {
+  mkdir -p /var/log/xray
+  touch /var/log/xray/access.log /var/log/xray/error.log
+  chown -R nobody:nogroup /var/log/xray
+  chmod 755 /var/log/xray; chmod 644 /var/log/xray/*.log
+  chmod 755 "$(dirname "$XCFG")"; chmod 644 "$XCFG"
+  local out
+  if ! out=$(runuser -u nobody -- /usr/local/bin/xray run -test -config "$XCFG" 2>&1); then
+    err "Config masih bermasalah:"; grep -v 'Warning' <<<"$out" | tail -n 3
+    return 1
+  fi
+  systemctl restart xray
+  if svc_up xray; then msg "Izin diperbaiki, xray: aktif"; else err "xray belum aktif. Cek: journalctl -u xray -n 20"; fi
+  log "Izin Xray diperbaiki"
+}
+
 svc_restart_one() {   # xray | nginx | ssh | dropbear
   case $1 in
     xray)     xray_collect; systemctl restart xray;;
@@ -1104,6 +1124,7 @@ main_menu() {
       4) tg_setup; echo; pause;;
       5) locked svc_restart; echo; pause;;
       6) locked backup_menu; echo; pause;;
+      7) locked xray_fix_perms; echo; pause;;
       0) exit 0;;
     esac
   done
@@ -1114,11 +1135,12 @@ main() {
     install) install_all;;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
+    fix)     need_root; load_conf; xray_fix_perms;;
     info)    need_root; load_conf; dashboard;;
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|cron}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|cron|fix}"; exit 1;;
   esac
 }
 
