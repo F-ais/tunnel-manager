@@ -10,7 +10,8 @@
 #    - Xray VLESS/VMess/Trojan over WebSocket+TLS (443, via Nginx)
 #
 #  Pakai:
-#    bash tunnel.sh install   pasang semua layanan (sekali saja)
+#    bash tunnel.sh install   pasang semua layanan (menanyakan domain & email)
+#    bash tunnel.sh install DOMAIN EMAIL [--yes]   pasang tanpa pertanyaan (non-interaktif)
 #    bash tunnel.sh upgrade   naikkan instalasi v1 ke v2 (akun tetap aman)
 #    tunnel                   buka menu
 #    tunnel info              tampilkan dasbor ringkasan saja
@@ -22,7 +23,7 @@
 # =====================================================================
 set -u
 
-VERSION=2.7
+VERSION=2.8
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -917,20 +918,48 @@ finish_install() {
   motd_apply
 }
 
+valid_domain() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; }
+valid_email()  { [[ $1 =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; }
+
+# install_args [DOMAIN [EMAIL]] [--domain D] [--email E] [--yes]
+# Prioritas: argumen > variabel lingkungan TUNNEL_DOMAIN / TUNNEL_EMAIL > pertanyaan interaktif.
+install_args() {
+  ASSUME_YES=0; DOMAIN=${TUNNEL_DOMAIN:-}; EMAIL=${TUNNEL_EMAIL:-}
+  local -a pos=()
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --domain) [[ $# -ge 2 ]] || { err "--domain membutuhkan nilai."; return 1; }; DOMAIN=$2; shift 2;;
+      --email)  [[ $# -ge 2 ]] || { err "--email membutuhkan nilai."; return 1; };  EMAIL=$2;  shift 2;;
+      -y|--yes) ASSUME_YES=1; shift;;
+      -*)       err "Opsi tidak dikenal: $1"; return 1;;
+      *)        pos+=("$1"); shift;;
+    esac
+  done
+  (( ${#pos[@]} <= 2 )) || { err "Terlalu banyak argumen. Pemakaian: install [DOMAIN [EMAIL]] [--yes]"; return 1; }
+  if (( ${#pos[@]} >= 1 )); then DOMAIN=${pos[0]}; fi
+  if (( ${#pos[@]} >= 2 )); then EMAIL=${pos[1]}; fi
+  DOMAIN=${DOMAIN,,}
+  return 0
+}
+
 install_all() {
   need_root
   [[ -f /etc/debian_version ]] || { err "Hanya mendukung Debian/Ubuntu."; exit 1; }
 
-  read -rp "Domain (A record harus mengarah ke IP VPS ini): " DOMAIN
-  read -rp "Email (untuk Let's Encrypt): " EMAIL
-  [[ -n $DOMAIN && -n $EMAIL ]] || { err "Domain dan email wajib diisi."; exit 1; }
+  install_args "$@" || exit 1
+  [[ -n $DOMAIN ]] || read -rp "Domain (A record harus mengarah ke IP VPS ini): " DOMAIN
+  [[ -n $EMAIL ]]  || read -rp "Email (untuk Let's Encrypt): " EMAIL
+  DOMAIN=${DOMAIN,,}
+  valid_domain "$DOMAIN" || { err "Domain tidak valid: '$DOMAIN'"; exit 1; }
+  valid_email "$EMAIL"   || { err "Email tidak valid: '$EMAIL'"; exit 1; }
+  msg "Domain: $DOMAIN  |  Email: $EMAIL"
 
   local myip dip out
   myip=$(curl -s4 ifconfig.me || curl -s4 api.ipify.org)
   dip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')
   if [[ $myip != "$dip" ]]; then
     warn "DNS $DOMAIN -> '${dip:-tidak ada}' tapi IP VPS = '$myip'"
-    read -rp "Lanjut juga? [y/N]: " a; [[ $a == [yY] ]] || exit 1
+    if [[ ${ASSUME_YES:-0} != 1 ]]; then read -rp "Lanjut juga? [y/N]: " a; [[ $a == [yY] ]] || exit 1; fi
   fi
 
   msg "Memasang paket dasar..."
@@ -1646,7 +1675,7 @@ main_menu() {
 
 main() {
   case "${1:-menu}" in
-    install) install_all;;
+    install) shift; install_all "$@";;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
     info)    need_root; load_conf; dashboard;;
@@ -1659,7 +1688,7 @@ main() {
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|fix|motd|cron}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install [DOMAIN [EMAIL]] [--yes]|upgrade|menu|info|fix|motd|cron}"; exit 1;;
   esac
 }
 
