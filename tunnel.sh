@@ -14,25 +14,41 @@
 #    bash tunnel.sh upgrade   naikkan instalasi v1 ke v2 (akun tetap aman)
 #    tunnel                   buka menu
 #    tunnel info              tampilkan dasbor ringkasan saja
+#    tunnel fix               periksa & perbaiki Xray yang mati
+#    tunnel motd on|off       dasbor otomatis saat login root (default: on)
+#  Menu: Akun SSH, Akun Xray, Layanan, Telegram, Dasbor login, Backup & restore
+#  Per akun: info, reset kredensial, akun trial, trafik per akun (Xray); blokir torrent (Xray)
 #    tunnel cron              dipanggil otomatis tiap 5 menit
 # =====================================================================
 set -u
 
-VERSION=2.2
+VERSION=2.7
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
 XDB=$BASE/xray.db           # proto|user|secret|exp|status|quota_bytes|used_bytes
 XCFG=/usr/local/etc/xray/config.json
-XLOG=/var/log/xray/access.log
+XLOGDIR=/var/log/xray
+XLOG=$XLOGDIR/access.log
+XRAY_WAIT=${XRAY_WAIT:-1}   # detik menunggu Xray start setelah restart
 NGINX_CONF=/etc/nginx/conf.d/tunnel.conf
 BIN=/usr/local/bin/tunnel
+TRAFFIC=$BASE/traffic.db    # tanggal|total_byte (trafik Xray harian, simpan 14 hari)
+MOTD_FILE=/etc/profile.d/tunnel-motd.sh
+BACKUP_DIR=/root/tunnel-backup
+TRIALDB=$BASE/trial.db      # user|jenis|epoch_kadaluarsa (akun trial)
+USAGE=$BASE/usage.db        # tanggal:user|byte (trafik Xray per akun, simpan 14 hari)
+TRIAL_QUOTA_GB=1            # kuota akun trial Xray
+SERVICES=(ssh dropbear nginx xray cron fail2ban)
 LOG=/var/log/tunnel.log
 DEFAULT_LIMIT=2             # batas login SSH bersamaan (0 = tanpa batas)
 ACTIVE_WINDOW=5             # menit, jendela "aktif" untuk cek login Xray
 API_PORT=10085              # Xray stats API (hanya 127.0.0.1)
 SSHWS_PORT=10004            # inbound SSH-WS (hanya 127.0.0.1)
-DB_PORTS=(109 143)          # port Dropbear
+DB_PORTS=(109 143)          # port Dropbear (bisa diganti lewat menu Layanan > Port Dropbear)
+DROPBEAR_DEFAULT=/etc/default/dropbear
+F2B_JAIL=/etc/fail2ban/jail.d/tunnel-dropbear.local
+F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 
 R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; C=$'\e[36m'; N=$'\e[0m'
 
@@ -44,10 +60,19 @@ pause(){ read -rp "Tekan Enter untuk kembali..." _; }
 today(){ date +%F; }
 need_root() { [[ $EUID -eq 0 ]] || { err "Jalankan sebagai root."; exit 1; }; }
 
+load_db_ports() {   # DB_PORTS dari conf (DROPBEAR_PORTS="109 143"); bila rusak, kembali ke bawaan
+  local -a p=()
+  if [[ -n ${DROPBEAR_PORTS:-} ]]; then
+    read -ra p <<<"$DROPBEAR_PORTS"
+    if (( ${#p[@]} == 2 )) && [[ ${p[0]} =~ ^[0-9]+$ && ${p[1]} =~ ^[0-9]+$ ]]; then DB_PORTS=("${p[@]}"); fi
+  fi
+  return 0
+}
 load_conf() {
-  DOMAIN=""; EMAIL=""; TG_TOKEN=""; TG_CHAT=""
+  DOMAIN=""; EMAIL=""; TG_TOKEN=""; TG_CHAT=""; MOTD=""; TORRENT=""; DROPBEAR_PORTS=""
   # shellcheck disable=SC1090
   [[ -f $CONF ]] && source "$CONF"
+  load_db_ports
   return 0
 }
 conf_set() {   # conf_set KEY VALUE
@@ -64,6 +89,12 @@ tg_send() {
   [[ -n ${TG_TOKEN:-} && -n ${TG_CHAT:-} ]] || return 0
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_TOKEN" \
     | curl -s -m 8 -o /dev/null -K - -d "chat_id=$TG_CHAT" --data-urlencode "text=$1" || true
+}
+tg_send_file() {   # tg_send_file <file> <keterangan>
+  [[ -n ${TG_TOKEN:-} && -n ${TG_CHAT:-} ]] || return 1
+  printf 'url = "https://api.telegram.org/bot%s/sendDocument"\n' "$TG_TOKEN" \
+    | curl -s -m 120 -K - -F "chat_id=$TG_CHAT" -F "caption=$2" -F "document=@$1" \
+    | jq -e .ok >/dev/null 2>&1
 }
 tg_once() {    # tg_once <kunci> <detik> <pesan>   -> kirim maksimal sekali per TTL
   local f=$BASE/.tgonce now last; now=$(date +%s); touch "$f"
@@ -125,11 +156,7 @@ ask_days() {
 choose() {   # choose <file> <kolom-username> <fungsi-list>
   [[ -s $1 ]] || { warn "Belum ada akun."; return 1; }
   "$3"; echo
-  read -rp "Nomor / username: " U || return 1
-  if [[ $U =~ ^[0-9]+$ ]]; then
-    U=$(awk -F'|' -v kc="$2" -v n="$U" 'NF{i++; if(i==n){print $kc; exit}}' "$1")
-    [[ -n $U ]] || { err "Nomor tidak ada."; return 1; }
-  fi
+  read -rp "Username: " U
   db_has "$1" "$2" "$U" || { err "Akun tidak ditemukan."; return 1; }
 }
 new_exp() {   # new_exp <exp_lama> <hari>
@@ -141,7 +168,10 @@ new_exp() {   # new_exp <exp_lama> <hari>
 # =====================================================================
 #  SSH  (OpenSSH + Dropbear + SSH-WS)
 # =====================================================================
-ssh_port()     { sshd -T 2>/dev/null | awk '/^port /{print $2; exit}'; }
+ssh_port() {   # port OpenSSH (cadangan: 22 bila sshd -T gagal)
+  local p; p=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+  [[ $p =~ ^[0-9]+$ ]] && echo "$p" || echo 22
+}
 ssh_kill()     { pkill -KILL -u "$1" 2>/dev/null; return 0; }
 ssh_sessions() { pgrep -u "$1" -f 'sshd(-session)?:|dropbear' 2>/dev/null; }
 
@@ -169,7 +199,7 @@ ssh_add() {
   read -rp "Batas login bersamaan [$DEFAULT_LIMIT]: " lim
   lim=${lim:-$DEFAULT_LIMIT}; [[ $lim =~ ^[0-9]+$ ]] || lim=$DEFAULT_LIMIT
   exp=$(date -d "+$D days" +%F)
-  useradd -M -s /usr/sbin/nologin -G "${TUNNEL_GROUP:-tunnel}" -e "$exp" "$u" || { err "useradd gagal."; return; }
+  useradd -M -s /usr/sbin/nologin -e "$exp" "$u" || { err "useradd gagal."; return; }
   echo "$u:$p" | chpasswd
   echo "$u|$exp|$lim|active" >> "$SSHDB"
   evt "Akun SSH dibuat: $u (exp $exp, limit $lim)"
@@ -177,13 +207,14 @@ ssh_add() {
 }
 
 ssh_list() {
-  printf "${C}%-3s %-16s %-10s %-3s %-6s${N}\n" NO USERNAME KADALUARSA LIM STATUS
-  local u exp lim st n=0
+  printf "${C}%-16s %-12s %-6s %-10s${N}\n" USERNAME KADALUARSA LIMIT STATUS
+  local u exp lim st any=0
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
-    n=$((n + 1))
-    printf "%-3s %-16s %-10s %-3s %-6s\n" "$n" "$u" "$exp" "$lim" "$st"
+    if is_trial "$u"; then st+="*"; any=1; fi
+    printf "%-16s %-12s %-6s %-10s\n" "$u" "$exp" "$lim" "$st"
   done < "$SSHDB"
+  if (( any )); then echo " * = akun trial"; fi
 }
 
 ssh_check() {
@@ -211,7 +242,7 @@ ssh_check() {
   return 0
 }
 
-ssh_del_core() { ssh_kill "$1"; userdel -f "$1" 2>/dev/null; db_rm "$SSHDB" 1 "$1"; }
+ssh_del_core() { ssh_kill "$1"; userdel -f "$1" 2>/dev/null; db_rm "$SSHDB" 1 "$1"; trial_forget "$1"; }
 ssh_del() {
   choose "$SSHDB" 1 ssh_list || return
   read -rp "Hapus '$U'? [y/N]: " a; [[ $a == [yY] ]] || return
@@ -236,6 +267,7 @@ ssh_renew() {
   local exp; exp=$(new_exp "$(db_get "$SSHDB" 1 "$U" 2)" "$D")
   chage -E "$exp" "$U"; usermod -U "$U"
   db_upd "$SSHDB" 1 "$U" 2 "$exp"; db_upd "$SSHDB" 1 "$U" 4 active
+  trial_forget "$U"   # diperpanjang = menjadi akun biasa
   evt "Akun SSH diperpanjang: $U sampai $exp"; msg "Akun $U diperpanjang sampai $exp."
 }
 
@@ -246,20 +278,101 @@ ssh_extra() {   # ubah batas login bersamaan
   db_upd "$SSHDB" 1 "$U" 3 "$lim"; evt "Batas login SSH $U diubah: $lim"; msg "Selesai."
 }
 
+ssh_setpass() {   # ssh_setpass <user> <password>  (akun terkunci tetap terkunci)
+  echo "$1:$2" | chpasswd
+  [[ $(db_get "$SSHDB" 1 "$1" 4) == locked ]] && usermod -L "$1"
+  return 0
+}
+ssh_reset() {   # ganti password + putus sesi yang sedang berjalan
+  choose "$SSHDB" 1 ssh_list || return
+  local a p
+  warn "Sesi login akun $U yang sedang berjalan akan diputus."
+  read -rp "Reset password '$U'? [y/N]: " a; [[ $a == [yY] ]] || return
+  read -rp "Password baru (kosong = acak): " p
+  [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
+  ssh_setpass "$U" "$p"; ssh_kill "$U"
+  evt "Kredensial SSH direset: $U"
+  msg "Password baru:"; ssh_info "$U" "$p" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
+}
+ssh_trial() {
+  trial_pick || return
+  local u p tend exp
+  u=$(trial_name); p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
+  tend=$(( $(date +%s) + TRIAL_SECS )); exp=$(trial_exp_date "$tend")
+  useradd -M -s /usr/sbin/nologin -e "$exp" "$u" || { err "useradd gagal."; return; }
+  echo "$u:$p" | chpasswd
+  echo "$u|$exp|1|active" >> "$SSHDB"; echo "$u|ssh|$tend" >> "$TRIALDB"
+  evt "Akun trial SSH dibuat: $u (s/d $(date -d "@$tend" '+%F %H:%M'), limit 1)"
+  msg "Akun trial dibuat (otomatis dihapus pada $(date -d "@$tend" '+%F %H:%M')):"
+  ssh_info "$u" "$p" "$exp" 1
+}
+ssh_view() {   # tampilkan ulang info akun (password tidak disimpan, bisa diganti)
+  choose "$SSHDB" 1 ssh_list || return
+  local a p
+  ssh_info "$U" "" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
+  echo " Status       : $(db_get "$SSHDB" 1 "$U" 4)"
+  echo " (Password tidak disimpan di server sehingga tidak bisa ditampilkan.)"
+  read -rp "Atur password baru? [y/N]: " a; [[ $a == [yY] ]] || return
+  read -rp "Password baru (kosong = acak): " p
+  [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
+  ssh_setpass "$U" "$p"
+  evt "Password SSH diganti: $U"
+  msg "Password baru:"; ssh_info "$U" "$p" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
+}
+
 # =====================================================================
 #  XRAY
 # =====================================================================
+xray_svc_user() {   # user:group layanan Xray (dibaca dari unit systemd; cadangan: xray, lalu nobody)
+  local u g
+  u=$(systemctl show -p User --value xray 2>/dev/null)
+  g=$(systemctl show -p Group --value xray 2>/dev/null)
+  [[ -n $u ]] || u=$(awk -F= '/^User=/{print $2; exit}' /etc/systemd/system/xray.service 2>/dev/null)
+  if [[ -z $u ]]; then if id xray &>/dev/null; then u=xray; else u=nobody; fi; fi
+  [[ -n $g ]] || g=$(id -gn "$u" 2>/dev/null)
+  echo "$u:${g:-$u}"
+}
+# Izin log & config untuk user layanan Xray. Skrip instal resmi Xray menjalankan layanan sebagai
+# user 'xray' (versi lama: 'nobody'); bila log/config tidak bisa diakses user itu, Xray gagal start.
+xray_fix_perms() {
+  local ug u g; ug=$(xray_svc_user); u=${ug%%:*}; g=${ug##*:}
+  mkdir -p "$XLOGDIR"
+  touch "$XLOGDIR/access.log" "$XLOGDIR/error.log"
+  chown -R "$u:$g" "$XLOGDIR" 2>/dev/null; chmod 700 "$XLOGDIR"
+  if [[ -f $XCFG ]]; then chgrp "$g" "$XCFG" 2>/dev/null; chmod 640 "$XCFG"; fi
+  return 0
+}
+xray_restart_checked() {   # restart lalu pastikan benar-benar aktif; bila gagal: perbaiki izin, ulangi, lalu kembalikan config lama
+  systemctl restart xray 2>/dev/null; sleep "$XRAY_WAIT"
+  systemctl is-active --quiet xray 2>/dev/null && return 0
+  xray_fix_perms; systemctl restart xray 2>/dev/null; sleep "$XRAY_WAIT"
+  systemctl is-active --quiet xray 2>/dev/null && return 0
+  err "Xray gagal berjalan dengan konfigurasi baru. Mengembalikan konfigurasi sebelumnya..."
+  if [[ -f $XCFG.bak ]]; then cp -a "$XCFG.bak" "$XCFG"; xray_fix_perms; systemctl restart xray 2>/dev/null; fi
+  journalctl -u xray -n 8 --no-pager 2>/dev/null | sed 's/^/    /' >&2
+  return 1
+}
+xray_verify() {   # dipakai setelah install/upgrade/perbaikan
+  if systemctl is-active --quiet xray 2>/dev/null; then msg "Xray berjalan."; return 0; fi
+  err "Xray TIDAK berjalan. Log terakhir:"
+  journalctl -u xray -n 15 --no-pager 2>/dev/null | sed 's/^/    /' >&2
+  warn "Coba: tunnel  ->  Layanan  ->  Perbaiki Xray   (atau: tunnel fix)"
+  return 1
+}
+
 xray_mutate() {   # argumen = argumen jq (filter di paling akhir)
-  local tmp out; tmp=$(mktemp --suffix=.json)   # Xray menentukan format dari ekstensi
+  local tmp out
+  tmp=$(mktemp --suffix=.json)   # Xray menentukan format dari ekstensi berkas: wajib .json
   if ! jq "$@" "$XCFG" > "$tmp"; then rm -f "$tmp"; err "jq gagal."; return 1; fi
   if ! out=$(xray run -test -config "$tmp" 2>&1); then
     rm -f "$tmp"; err "Konfigurasi baru tidak valid, perubahan dibatalkan."
-    grep -v 'Warning' <<<"$out" | tail -n 3 >&2
+    printf '%s\n' "$out" | grep -v '\[Warning\]' | tail -3 >&2
     return 1
   fi
   xray_collect                     # simpan pemakaian sebelum restart (counter ada di memori)
-  cp -a "$XCFG" "$XCFG.bak"; install -m 644 "$tmp" "$XCFG"; rm -f "$tmp"
-  systemctl restart xray
+  cp -a "$XCFG" "$XCFG.bak"; install -m 640 "$tmp" "$XCFG"; rm -f "$tmp"
+  xray_fix_perms
+  xray_restart_checked
 }
 
 # Tambahkan fitur v2 (stats API, inbound SSH-WS, routing) ke config Xray.
@@ -276,6 +389,8 @@ cat <<'EOF'
         {tag:"ssh-ws", listen:"127.0.0.1", port:$wp, protocol:"dokodemo-door",
          settings:{address:"127.0.0.1", port:$sp, network:"tcp"},
          streamSettings:{network:"ws", wsSettings:{path:"/ssh-ws"}}} ] )
+| .inbounds |= map(if ((.streamSettings.network // "") == "ws")
+                   then .streamSettings.sockopt.trustedXForwardedFor = ["X-Forwarded-For"] else . end)
 | .routing.domainStrategy = (.routing.domainStrategy // "AsIs")
 | .routing.rules = (
     [ {type:"field", inboundTag:["api"],    outboundTag:"api"},
@@ -288,21 +403,92 @@ xray_patch() {
               "$(xray_patch_filter)"
 }
 
+is_trial()      { [[ -f $TRIALDB ]] && db_has "$TRIALDB" 1 "$1"; }
+trial_forget()  { [[ -f $TRIALDB ]] && db_rm "$TRIALDB" 1 "$1"; return 0; }
+trial_pick() {   # pilih durasi -> $TRIAL_SECS
+  local c
+  echo " 1) 1 jam   2) 3 jam   3) 1 hari"
+  read -rp "Durasi trial [1]: " c
+  case ${c:-1} in 1) TRIAL_SECS=3600;; 2) TRIAL_SECS=10800;; 3) TRIAL_SECS=86400;; *) err "Pilihan salah."; return 1;; esac
+}
+trial_name() {   # nama unik: trial1234
+  local n
+  while true; do
+    n="trial$(shuf -i 1000-9999 -n1)"
+    if ! db_has "$SSHDB" 1 "$n" && ! db_has "$XDB" 2 "$n" && ! id "$n" &>/dev/null; then echo "$n"; return; fi
+  done
+}
+trial_exp_date() {   # tanggal kadaluarsa "kasar" = sehari setelah waktu trial berakhir (penghapusan tepat waktu oleh cron)
+  local d; d=$(date -d "@$1" +%F); date -d "$d +1 day" +%F
+}
+
+usage_add() {   # usage_add <user> <byte>  -> trafik per akun per hari
+  local k cur; k="$(today):$1"; touch "$USAGE"
+  if db_has "$USAGE" 1 "$k"; then
+    cur=$(db_get "$USAGE" 1 "$k" 2); db_upd "$USAGE" 1 "$k" 2 $(( ${cur:-0} + $2 ))
+  else
+    echo "$k|$2" >> "$USAGE"
+  fi
+}
+usage_prune() {   # buang data lebih dari 14 hari
+  [[ -f $USAGE ]] || return 0
+  awk -F'[:|]' -v c="$(date -d '-14 days' +%F)" '$1>=c' "$USAGE" > "$USAGE.tmp" && cat "$USAGE.tmp" > "$USAGE"
+  rm -f "$USAGE.tmp"
+}
+
+traffic_add() {   # tambahkan byte ke total hari ini
+  local add=${1:-0} d cur
+  (( add > 0 )) || return 0
+  d=$(today); touch "$TRAFFIC"
+  if db_has "$TRAFFIC" 1 "$d"; then
+    cur=$(db_get "$TRAFFIC" 1 "$d" 2); db_upd "$TRAFFIC" 1 "$d" 2 $(( ${cur:-0} + add ))
+  else
+    echo "$d|$add" >> "$TRAFFIC"
+    tail -n 14 "$TRAFFIC" > "$TRAFFIC.tmp" && cat "$TRAFFIC.tmp" > "$TRAFFIC"; rm -f "$TRAFFIC.tmp"
+    usage_prune
+  fi
+}
+traffic_get() {   # traffic_get <tanggal> -> byte
+  local v; v=$(db_get "$TRAFFIC" 1 "$1" 2 2>/dev/null); echo "${v:-0}"
+}
+
 # Ambil statistik trafik per-user dari Xray lalu akumulasikan ke database.
 xray_collect() {
   systemctl is-active --quiet xray 2>/dev/null || return 0
-  local out name val u cur
+  local out name val u cur sum=0
   out=$(xray api statsquery -s "127.0.0.1:$API_PORT" -pattern "user>>>" -reset 2>/dev/null) || return 0
   [[ -n $out ]] || return 0
   while IFS=$'\t' read -r name val; do
     [[ $name == "user>>>"* ]] || continue
     [[ $val =~ ^[0-9]+$ ]] || continue
+    sum=$(( sum + val ))
     u=${name#user>>>}; u=${u%%>>>*}
     db_has "$XDB" 2 "$u" || continue
+    usage_add "$u" "$val"
     cur=$(db_get "$XDB" 2 "$u" 7); cur=${cur:-0}
     db_upd "$XDB" 2 "$u" 7 $(( cur + val ))
   done < <(jq -r '.stat[]? | [.name, ((.value // 0)|tostring)] | @tsv' <<<"$out" 2>/dev/null)
+  traffic_add "$sum"
   return 0
+}
+
+xray_clients_json() {   # proto -> array JSON klien aktif dari database
+  awk -F'|' -v p="$1" 'NF && $1==p && $5=="active"{print $2"|"$3}' "$XDB" 2>/dev/null \
+  | jq -R -s -c --arg p "$1" '
+      split("\n") | map(select(length>0) | split("|"))
+      | map(if   $p=="vless" then {id:.[1], email:.[0]}
+            elif $p=="vmess" then {id:.[1], alterId:0, email:.[0]}
+            else {password:.[1], email:.[0]} end)'
+}
+# Tulis ulang daftar klien di config Xray sesuai database (akun aktif saja).
+xray_sync() {
+  local vl vm tr
+  vl=$(xray_clients_json vless); vm=$(xray_clients_json vmess); tr=$(xray_clients_json trojan)
+  xray_mutate --argjson vl "$vl" --argjson vm "$vm" --argjson tr "$tr" '
+      (.inbounds[]|select(.tag=="vless-ws").settings.clients)  = $vl
+    | (.inbounds[]|select(.tag=="vmess-ws").settings.clients)  = $vm
+    | (.inbounds[]|select(.tag=="trojan-ws").settings.clients) = $tr' || return 1
+  msg "Xray disinkronkan: $(awk -F'|' 'NF && $5=="active"{n++} END{print n+0}' "$XDB") akun aktif."
 }
 
 xray_client_add() {   # proto user secret
@@ -343,6 +529,7 @@ xray_show() {   # user
   echo " User       : $1"
   [[ $p == trojan ]] && echo " Password   : $s" || echo " UUID       : $s"
   echo " Kadaluarsa : $exp"
+  echo " Status     : $(db_get "$XDB" 2 "$1" 5)"
   echo " Kuota      : $(qtxt "$q" "$used")"
   echo "------------------------------------------"
   echo " Link:"; xray_link "$p" "$1" "$s"
@@ -368,14 +555,14 @@ xray_add() {
 
 xray_list() {
   xray_collect
-  printf "${C}%-3s %-16s %-6s %-6s${N}\n" NO USERNAME PROTO STATUS
-  local p u s exp st q used n=0
+  printf "${C}%-8s %-16s %-12s %-9s %s${N}\n" PROTO USERNAME KADALUARSA STATUS "PAKAI / KUOTA"
+  local p u s exp st q used any=0
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u ]] && continue
-    n=$((n + 1))
-    printf "%-3s %-16s %-6s %-6s\n" "$n" "$u" "$p" "$st"
-    printf "    exp %s  %s\n" "$exp" "$(qtxt "$q" "$used")"
+    if is_trial "$u"; then st+="*"; any=1; fi
+    printf "%-8s %-16s %-12s %-9s %s\n" "$p" "$u" "$exp" "$st" "$(qtxt "$q" "$used")"
   done < "$XDB"
+  if (( any )); then echo " * = akun trial"; fi
 }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
@@ -389,7 +576,7 @@ xray_check() {
     [[ -z $u || $st != active ]] && continue
     read -r n last ips < <(awk -v s="$since" -v u="$u" '
       (($1" "$2) >= s) && $NF==u && $(NF-1)=="email:" {
-        n++; l=$2; ip=""
+        n++; l=substr($2,1,8); ip=""
         for(i=3;i<=NF;i++) if($i=="from"){ip=$(i+1); break}
         sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip); gsub(/[][]/,"",ip)
         if(ip!="" && !(ip in seen)){seen[ip]=1; list=list (list?",":"") ip}
@@ -400,14 +587,14 @@ xray_check() {
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
-  [[ $local_only -eq 1 ]] && warn "IP 127.0.0.1 = versi Xray Anda tidak membaca X-Forwarded-For; perbarui Xray-core."
+  [[ $local_only -eq 1 ]] && warn "IP 127.0.0.1 = Xray belum memuat trustedXForwardedFor. Jalankan: bash tunnel.sh upgrade (koneksi baru akan menampilkan IP asli)."
   return 0
 }
 
 xray_del_core() {
   local p st; p=$(db_get "$XDB" 2 "$1" 1); st=$(db_get "$XDB" 2 "$1" 5)
   [[ $st == active ]] && xray_client_del "$p" "$1"
-  db_rm "$XDB" 2 "$1"
+  db_rm "$XDB" 2 "$1"; trial_forget "$1"
 }
 xray_del() {
   choose "$XDB" 2 xray_list || return
@@ -448,6 +635,7 @@ xray_renew() {
     xray_client_add "$p" "$U" "$s" || return
     db_upd "$XDB" 2 "$U" 5 active
   fi
+  trial_forget "$U"   # diperpanjang = menjadi akun biasa
   evt "Akun Xray diperpanjang: $U sampai $exp"; msg "Akun $U diperpanjang sampai $exp."
 }
 
@@ -479,15 +667,97 @@ xray_extra() {   # atur kuota
   evt "Kuota Xray $U diubah: $(qtxt "$q" "$used")"; msg "Selesai."
 }
 
+xray_view() { choose "$XDB" 2 xray_list || return; xray_show "$U"; }
+
+xray_reset() {   # UUID/password baru; link lama langsung mati
+  choose "$XDB" 2 xray_list || return
+  local p st n a
+  p=$(db_get "$XDB" 2 "$U" 1); st=$(db_get "$XDB" 2 "$U" 5)
+  warn "Link lama akun $U langsung berhenti berfungsi; link baru harus dibagikan ulang."
+  read -rp "Reset UUID/password '$U'? [y/N]: " a; [[ $a == [yY] ]] || return
+  n=$(cat /proc/sys/kernel/random/uuid)
+  if [[ $st == active ]]; then
+    xray_mutate --arg t "$p-ws" --arg e "$U" --arg n "$n" \
+      '(.inbounds[]|select(.tag==$t).settings.clients[]|select(.email==$e)) |= (if has("id") then .id=$n else .password=$n end)' || return
+  fi
+  db_upd "$XDB" 2 "$U" 3 "$n"
+  evt "Kredensial Xray direset: $U"
+  msg "Kredensial baru:"; xray_show "$U"
+}
+
+xray_trial() {
+  local pc p u s q tend exp
+  echo " 1) VLESS   2) VMess   3) Trojan"
+  read -rp "Protokol [1]: " pc
+  case ${pc:-1} in 1) p=vless;; 2) p=vmess;; 3) p=trojan;; *) err "Pilihan salah."; return;; esac
+  trial_pick || return
+  u=$(trial_name); s=$(cat /proc/sys/kernel/random/uuid); q=$(gb2b "$TRIAL_QUOTA_GB")
+  tend=$(( $(date +%s) + TRIAL_SECS )); exp=$(trial_exp_date "$tend")
+  xray_client_add "$p" "$u" "$s" || return
+  echo "$p|$u|$s|$exp|active|$q|0" >> "$XDB"; echo "$u|xray|$tend" >> "$TRIALDB"
+  evt "Akun trial Xray dibuat: $u ($p, s/d $(date -d "@$tend" '+%F %H:%M'), kuota ${TRIAL_QUOTA_GB}GB)"
+  msg "Akun trial dibuat (otomatis dihapus pada $(date -d "@$tend" '+%F %H:%M')):"; xray_show "$u"
+}
+
+# Trafik per akun: hari ini, 7 hari terakhir, total; plus riwayat 7 hari satu akun.
+xray_top() {
+  [[ -s $XDB ]] || { warn "Belum ada akun Xray."; return; }
+  xray_collect
+  local -A W=()
+  local cut7 t u b p s exp st q used td wk rows="" sum7=0 sumd=0 max=0 i d v pct
+  cut7=$(date -d "-6 days" +%F); t=$(today)
+  while read -r u b; do W[$u]=$b; done < <(awk -F'[:|]' -v c="$cut7" '$1>=c{w[$2]+=$3} END{for(k in w) print k, w[k]}' "$USAGE" 2>/dev/null)
+  while IFS='|' read -r p u s exp st q used; do
+    [[ -z $u ]] && continue
+    td=$(db_get "$USAGE" 1 "$t:$u" 2 2>/dev/null); td=${td:-0}; wk=${W[$u]:-0}
+    sum7=$(( sum7 + wk )); sumd=$(( sumd + td ))
+    rows+="$wk $td ${used:-0} $u"$'\n'
+  done < "$XDB"
+  printf "${C}%-12s %9s %9s %9s${N}\n" AKUN HARI-INI 7-HARI TOTAL
+  while read -r wk td used u; do
+    [[ -z $u ]] && continue
+    printf "%-12s %9s %9s %9s\n" "${u:0:12}" "$(hb "$td")" "$(hb "$wk")" "$(hb "$used")"
+  done < <(printf '%s' "$rows" | sort -rn | head -15)
+  echo "Semua akun  hari ini: $(hb "$sumd")  |  7 hari: $(hb "$sum7")"
+  echo "(TOTAL = pemakaian sejak kuota terakhir di-reset)"
+  echo
+  read -rp "Username untuk riwayat 7 hari (Enter = lewati): " u
+  [[ -n $u ]] || return 0
+  db_has "$XDB" 2 "$u" || { err "Akun tidak ditemukan."; return; }
+  for i in 6 5 4 3 2 1 0; do
+    d=$(date -d "-$i days" +%F); v=$(db_get "$USAGE" 1 "$d:$u" 2 2>/dev/null); v=${v:-0}
+    (( v > max )) && max=$v
+  done
+  echo "Riwayat $u:"
+  for i in 6 5 4 3 2 1 0; do
+    d=$(date -d "-$i days" +%F); v=$(db_get "$USAGE" 1 "$d:$u" 2 2>/dev/null); v=${v:-0}
+    pct=0; (( max > 0 )) && pct=$(( v * 100 / max ))
+    printf " %s %s %s\n" "$(date -d "$d" +%d-%m)" "$(mkbar "$pct" 14)" "$(hb "$v")"
+  done
+}
+
 # =====================================================================
 #  CRON: akun kadaluarsa, kuota habis, batas login SSH, pengingat
 # =====================================================================
 cron_job() {
   exec 9>/var/lock/tunnel.lock; flock -n 9 || exit 0
   load_conf
-  local t tm r u exp lim st p s n q used
+  local t tm r u exp lim st p s n q used kind tend now
   t=$(today); tm=$(date -d "+1 day" +%F)
   local -a rows
+
+  # akun trial: hapus tepat setelah waktunya habis (maks. 5 menit keterlambatan)
+  if [[ -s $TRIALDB ]]; then
+    now=$(date +%s); mapfile -t rows < "$TRIALDB"
+    for r in "${rows[@]}"; do
+      IFS='|' read -r u kind tend <<<"$r"; [[ -z $u ]] && continue
+      [[ $tend =~ ^[0-9]+$ ]] && (( tend <= now )) || continue
+      if [[ $kind == ssh ]] && db_has "$SSHDB" 1 "$u"; then ssh_del_core "$u"; evt "Akun trial SSH habis & dihapus: $u"
+      elif [[ $kind == xray ]] && db_has "$XDB" 2 "$u"; then xray_del_core "$u"; evt "Akun trial Xray habis & dihapus: $u"
+      fi
+      trial_forget "$u"
+    done
+  fi
 
   mapfile -t rows < "$SSHDB"
   for r in "${rows[@]}"; do
@@ -547,11 +817,17 @@ EOF
   done
 }
 
+has_ipv6() {   # IPv6 aktif di kernel? (sebagian VPS mematikannya; 'listen [::]' lalu membuat Nginx gagal start)
+  [[ -s /proc/net/if_inet6 ]] && [[ $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 1) != 1 ]]
+}
+
 write_nginx() {   # write_nginx <80|full>
+  local v6_80="" v6_443=""
+  if has_ipv6; then v6_80="    listen [::]:80;"; v6_443="    listen [::]:443 ssl http2;"; fi
   cat > "$NGINX_CONF" <<EOF
 server {
     listen 80;
-    listen [::]:80;
+$v6_80
     server_name $DOMAIN;
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
     location / { return 301 https://\$host\$request_uri; }
@@ -562,7 +838,7 @@ EOF
 
 server {
     listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+$v6_443
     server_name $DOMAIN;
 
     ssl_certificate     /etc/letsencrypt/live/$DOMAIN/fullchain.pem;
@@ -576,60 +852,59 @@ $(nginx_locations)
 EOF
 }
 
-setup_dropbear() {
-  apt-get install -y dropbear || return 1
-  cat > /etc/default/dropbear <<EOF
+write_dropbear_conf() {
+  cat > "$DROPBEAR_DEFAULT" <<EOF
 NO_START=0
 DROPBEAR_PORT=${DB_PORTS[0]}
-DROPBEAR_EXTRA_ARGS="-p ${DB_PORTS[1]} -w"
+DROPBEAR_EXTRA_ARGS="-p ${DB_PORTS[1]}"
 DROPBEAR_BANNER=""
 EOF
+}
+setup_dropbear() {
+  apt-get install -y dropbear || return 1
+  write_dropbear_conf
   grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
   systemctl enable dropbear; systemctl restart dropbear
-  mkdir -p /etc/fail2ban/jail.d
-  cat > /etc/fail2ban/jail.d/tunnel-dropbear.local <<EOF
-[dropbear]
-enabled = true
-port    = ${DB_PORTS[0]},${DB_PORTS[1]}
+}
+
+# Filter fail2ban khusus Dropbear. Dropbear baru tidak mencatat IP pada "Login attempt for nonexistent
+# user" dan format "Exit before auth" berubah, sehingga filter bawaan fail2ban melewatkan banyak serangan.
+fail2ban_filter_text() {
+cat <<'EOF'
+# Filter fail2ban untuk Dropbear (Tunnel Manager)
+[INCLUDES]
+before = common.conf
+
+[Definition]
+_daemon = dropbear
+failregex = ^%(__prefix_line)s[Bb]ad (PAM )?password attempt for .+ from <HOST>(:\d+)?\s*$
+            ^%(__prefix_line)s[Ll]ogin attempt for nonexistent user ('.*' )?from <HOST>:\d+\s*$
+            ^%(__prefix_line)sExit before auth from <<HOST>:\d+>:
+ignoreregex =
 EOF
-  systemctl restart fail2ban 2>/dev/null || true
 }
-
-secure_data() {   # batasi izin berkas data (berisi UUID/password)
-  chmod 700 "$BASE"
-  chmod 600 "$SSHDB" "$XDB" 2>/dev/null
-  [[ -f $CONF ]] && chmod 600 "$CONF"
-  return 0
-}
-
-TUNNEL_GROUP=tunnel   # hanya anggota grup ini yang boleh login SSH dengan password
-
-setup_sshd_group() {
-  getent group "$TUNNEL_GROUP" >/dev/null || groupadd "$TUNNEL_GROUP"
-  mkdir -p /etc/ssh/sshd_config.d
-  cat > /etc/ssh/sshd_config.d/99-tunnel.conf <<EOF
-# Password login HANYA untuk akun tunnel; pengaturan global sshd tidak diubah.
-Match Group $TUNNEL_GROUP
-    PasswordAuthentication yes
-    AllowTcpForwarding yes
+fail2ban_dropbear() {   # pasang/perbarui jail Dropbear (port mengikuti DB_PORTS)
+  command -v fail2ban-client >/dev/null || return 0
+  mkdir -p "$(dirname "$F2B_JAIL")" "$(dirname "$F2B_FILTER")"
+  fail2ban_filter_text > "$F2B_FILTER"
+  cat > "$F2B_JAIL" <<EOF
+[tunnel-dropbear]
+enabled      = true
+filter       = tunnel-dropbear
+port         = $(IFS=,; echo "${DB_PORTS[*]}")
+backend      = systemd
+journalmatch = SYSLOG_IDENTIFIER=dropbear
+maxretry     = 8
+findtime     = 10m
+bantime      = 1h
 EOF
-  grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
-  if sshd -t; then
-    systemctl reload ssh 2>/dev/null || systemctl reload sshd
-  else
-    err "Konfigurasi sshd tidak valid, 99-tunnel.conf dihapus."
-    rm -f /etc/ssh/sshd_config.d/99-tunnel.conf; return 1
-  fi
-  # akun v1 yang sudah ada ikut dimasukkan ke grup
-  local u
-  while IFS='|' read -r u _; do
-    [[ -n $u ]] && id "$u" &>/dev/null && usermod -aG "$TUNNEL_GROUP" "$u"
-  done < "$SSHDB"
-  return 0
+  systemctl reload fail2ban 2>/dev/null || systemctl restart fail2ban 2>/dev/null || true
 }
+
+ufw_active() { command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; }
 
 open_firewall() {
-  if command -v ufw >/dev/null && ufw status | grep -q active; then
+  if ufw_active; then
     ufw allow "$(ssh_port)"/tcp; ufw allow 80/tcp; ufw allow 443/tcp
     for p in "${DB_PORTS[@]}"; do ufw allow "$p"/tcp; done
   fi
@@ -639,6 +914,7 @@ finish_install() {
   install -m 755 "$(readlink -f "$0")" "$BIN"
   echo "*/5 * * * * root $BIN cron >/dev/null 2>&1" > /etc/cron.d/tunnel
   chmod 644 /etc/cron.d/tunnel
+  motd_apply
 }
 
 install_all() {
@@ -649,7 +925,7 @@ install_all() {
   read -rp "Email (untuk Let's Encrypt): " EMAIL
   [[ -n $DOMAIN && -n $EMAIL ]] || { err "Domain dan email wajib diisi."; exit 1; }
 
-  local myip dip
+  local myip dip out
   myip=$(curl -s4 ifconfig.me || curl -s4 api.ipify.org)
   dip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')
   if [[ $myip != "$dip" ]]; then
@@ -660,17 +936,15 @@ install_all() {
   msg "Memasang paket dasar..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
-  apt-get install -y curl jq nginx certbot cron fail2ban openssl ca-certificates util-linux logrotate
+  apt-get install -y curl jq nginx certbot cron fail2ban python3-systemd openssl ca-certificates util-linux logrotate
 
   mkdir -p "$BASE" /var/www/certbot; touch "$SSHDB" "$XDB" "$LOG"
   conf_set DOMAIN "$DOMAIN"; conf_set EMAIL "$EMAIL"
-  secure_data
 
   msg "Memasang Xray-core..."
   bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install \
     || { err "Instalasi Xray gagal."; exit 1; }
-  mkdir -p /var/log/xray; touch /var/log/xray/access.log /var/log/xray/error.log
-  chown -R nobody: /var/log/xray
+  xray_fix_perms      # log & config harus bisa diakses user layanan Xray (xray / nobody)
   cat > /etc/logrotate.d/xray <<'EOF'
 /var/log/xray/*.log {
     daily
@@ -687,15 +961,21 @@ EOF
   write_nginx 80
   nginx -t && systemctl enable --now nginx && systemctl reload nginx
   certbot certonly --webroot -w /var/www/certbot -d "$DOMAIN" -m "$EMAIL" \
-          --agree-tos --no-eff-email -n || { err "Gagal mengambil sertifikat TLS."; exit 1; }
+          --agree-tos --no-eff-email --keep-until-expiring -n || { err "Gagal mengambil sertifikat TLS."; exit 1; }
   mkdir -p /etc/letsencrypt/renewal-hooks/deploy
   printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
   chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 
   msg "Mengatur OpenSSH & Dropbear..."
-  setup_sshd_group || { err "Gagal mengatur OpenSSH."; exit 1; }
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/99-tunnel.conf <<'EOF'
+PasswordAuthentication yes
+AllowTcpForwarding yes
+EOF
+  grep -qx '/usr/sbin/nologin' /etc/shells || echo '/usr/sbin/nologin' >> /etc/shells
+  sshd -t && { systemctl reload ssh 2>/dev/null || systemctl reload sshd; }
   systemctl enable --now fail2ban
-  setup_dropbear || warn "Dropbear gagal dipasang (dilewati)."
+  setup_dropbear && fail2ban_dropbear || warn "Dropbear gagal dipasang (dilewati)."
 
   write_nginx full
   nginx -t || { err "Konfigurasi Nginx error."; exit 1; }
@@ -708,13 +988,16 @@ EOF
   "inbounds": [
     { "tag": "vless-ws", "listen": "127.0.0.1", "port": 10001, "protocol": "vless",
       "settings": { "clients": [], "decryption": "none" },
-      "streamSettings": { "network": "ws", "wsSettings": { "path": "/vless" } } },
+      "streamSettings": { "network": "ws", "wsSettings": { "path": "/vless" },
+                          "sockopt": { "trustedXForwardedFor": ["X-Forwarded-For"] } } },
     { "tag": "vmess-ws", "listen": "127.0.0.1", "port": 10002, "protocol": "vmess",
       "settings": { "clients": [] },
-      "streamSettings": { "network": "ws", "wsSettings": { "path": "/vmess" } } },
+      "streamSettings": { "network": "ws", "wsSettings": { "path": "/vmess" },
+                          "sockopt": { "trustedXForwardedFor": ["X-Forwarded-For"] } } },
     { "tag": "trojan-ws", "listen": "127.0.0.1", "port": 10003, "protocol": "trojan",
       "settings": { "clients": [] },
-      "streamSettings": { "network": "ws", "wsSettings": { "path": "/trojan" } } }
+      "streamSettings": { "network": "ws", "wsSettings": { "path": "/trojan" },
+                          "sockopt": { "trustedXForwardedFor": ["X-Forwarded-For"] } } }
   ],
   "outbounds": [
     { "protocol": "freedom", "tag": "direct" },
@@ -726,21 +1009,28 @@ EOF
   }
 }
 EOF
-  xray run -test -config "$XCFG" || { err "Konfigurasi Xray dasar tidak valid."; exit 1; }
+  if ! out=$(xray run -test -config "$XCFG" 2>&1); then
+    err "Konfigurasi Xray dasar tidak valid:"; printf '%s\n' "$out" | grep -v '\[Warning\]' | tail -5; exit 1
+  fi
+  xray_fix_perms; systemctl enable xray
+  xray_restart_checked || warn "Xray belum berjalan dengan konfigurasi dasar; melanjutkan..."
   xray_patch || { err "Gagal menambahkan stats API / SSH-WS ke Xray."; exit 1; }
+  torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Layanan)."
+  if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Layanan > Sinkron Xray."; fi   # pemasangan ulang: akun lama dipulihkan
   systemctl enable xray
 
   open_firewall
   finish_install
-  msg "Instalasi selesai. Jalankan perintah:  tunnel"
+  if xray_verify; then msg "Instalasi selesai. Jalankan perintah:  tunnel"
+  else warn "Instalasi selesai, tetapi Xray belum berjalan (lihat pesan di atas)."; fi
 }
 
 upgrade_all() {
   need_root; load_conf
   [[ -n $DOMAIN && -f $XCFG ]] || { err "Instalasi v1 tidak ditemukan. Jalankan: bash $0 install"; exit 1; }
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y; apt-get install -y curl jq util-linux
-  touch "$SSHDB" "$XDB" "$LOG"; secure_data
+  apt-get update -y; apt-get install -y curl jq util-linux python3-systemd
+  touch "$SSHDB" "$XDB" "$LOG"; chmod 600 "$CONF"
 
   msg "Memperbarui Nginx (SSH-WS + X-Forwarded-For)..."
   cp -a "$NGINX_CONF" "$NGINX_CONF.bak"
@@ -748,15 +1038,19 @@ upgrade_all() {
   if ! nginx -t; then cp -a "$NGINX_CONF.bak" "$NGINX_CONF"; err "Nginx error, konfigurasi dikembalikan."; exit 1; fi
   systemctl reload nginx
 
+  msg "Memperbaiki izin log/config Xray..."
+  xray_fix_perms
   msg "Memperbarui Xray (stats API + SSH-WS)..."
   xray_patch || { err "Gagal memperbarui Xray (konfigurasi lama dipertahankan)."; exit 1; }
+  if [[ ${TORRENT:-on} != off ]]; then
+    torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Layanan > Blok torrent)."
+  fi
 
-  msg "Membatasi login password SSH ke grup $TUNNEL_GROUP..."
-  setup_sshd_group || warn "Pengaturan sshd dilewati."
   msg "Memasang Dropbear..."
-  setup_dropbear || warn "Dropbear gagal dipasang (dilewati)."
+  setup_dropbear && fail2ban_dropbear || warn "Dropbear gagal dipasang (dilewati)."
   open_firewall
   finish_install
+  xray_verify
   msg "Upgrade ke v$VERSION selesai. Akun lama tetap berfungsi (kuota = tanpa batas)."
 }
 
@@ -870,11 +1164,13 @@ dashboard() {
   for sv in ssh dropbear nginx xray cron; do
     if svc_up "$sv"; then svc+="${G}●${N} $sv  "; else svc+="${R}●${N} $sv  "; fi
   done
-  echo -e " $svc"
+  echo -e " ${svc%  }"
   rule "$W"
   printf " ${C}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
   printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
   printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
+  printf " Trafik Xray  hari ini : %s\n" "$(hb "$(traffic_get "$(today)")")"
+  printf "              kemarin  : %s\n" "$(hb "$(traffic_get "$(date -d yesterday +%F)")")"
   rule "$W"
 
   # ---- peringatan (hanya tampil jika ada) ----
@@ -900,12 +1196,30 @@ dashboard() {
   fi
 }
 
+motd_apply() {   # pasang/lepas dasbor otomatis saat login root, sesuai $MOTD (default on)
+  if [[ ${MOTD:-on} == off ]]; then rm -f "$MOTD_FILE"; return 0; fi
+  cat > "$MOTD_FILE" <<'EOF'
+# Tunnel Manager: tampilkan dasbor saat login root (nonaktifkan: tunnel motd off)
+if [ "$(id -u)" = "0" ] && [ -t 1 ] && [ -n "${PS1:-}" ] \
+   && [ -x /usr/local/bin/tunnel ] && [ -z "${TUNNEL_MOTD_SHOWN:-}" ]; then
+  export TUNNEL_MOTD_SHOWN=1
+  /usr/local/bin/tunnel info 2>/dev/null
+  echo " Ketik 'tunnel' untuk membuka menu."
+  echo
+fi
+EOF
+  chmod 644 "$MOTD_FILE"
+}
+motd_set() { MOTD=$1; conf_set MOTD "$MOTD"; motd_apply; msg "Dasbor saat login: $MOTD"; }
+motd_toggle() { if [[ ${MOTD:-on} == off ]]; then motd_set on; else motd_set off; fi; }
+
 menu_block() {
-  local tg="Telegram"; [[ -n ${TG_TOKEN:-} ]] && tg+=" (aktif)"
-  printf " ${C}[1]${N} %-16s${C}[3]${N} %s\n" "Akun SSH"  "Status layanan"
-  printf " ${C}[2]${N} %-16s${C}[4]${N} %s\n" "Akun Xray" "$tg"
-  printf " ${C}[5]${N} %-16s${C}[6]${N} %s\n" "Restart layanan" "Backup/Restore"
-  printf " ${C}[7]${N} %s\n" "Perbaiki izin Xray"
+  local tg="Telegram" md="Dasbor login"
+  if [[ -n ${TG_TOKEN:-} ]]; then tg+=" (on)"; else tg+=" (off)"; fi
+  if [[ ${MOTD:-on} == off ]]; then md+=" (off)"; else md+=" (on)"; fi
+  printf " ${C}[1]${N} %-16s${C}[4]${N} %s\n" "Akun SSH"  "$tg"
+  printf " ${C}[2]${N} %-16s${C}[5]${N} %s\n" "Akun Xray" "$md"
+  printf " ${C}[3]${N} %-16s${C}[6]${N} %s\n" "Layanan"   "Backup & restore"
   printf " ${C}[0]${N} Keluar\n"
 }
 
@@ -922,173 +1236,370 @@ svc_status() {
   echo " Telegram   : $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
 }
 
-# Jalankan fungsi dengan kunci yang sama dengan cron. TMOUT membuat prompt
-# yang dibiarkan menggantung kedaluwarsa (3 menit) agar kunci tidak tertahan.
-locked() { ( TMOUT=180; flock 9; "$@" ) 9>/var/lock/tunnel.lock; }
+# =====================================================================
+#  LAYANAN
+# =====================================================================
+svc_restart() {
+  local s=$1
+  [[ $s == xray ]] && xray_collect          # simpan pemakaian sebelum restart
+  if [[ $s == ssh ]]; then
+    sshd -t 2>/dev/null && { systemctl reload ssh 2>/dev/null || systemctl reload sshd; }
+  else
+    systemctl restart "$s"
+  fi
+}
+svc_restart_all() {
+  local s
+  for s in dropbear nginx xray fail2ban cron ssh; do
+    if svc_restart "$s" 2>/dev/null; then msg "$s OK"; else warn "$s gagal / tidak terpasang"; fi
+  done
+  echo "(ssh hanya di-reload, sesi login yang sedang berjalan tidak terputus)"
+}
+svc_restart_one() {
+  local i s
+  for i in "${!SERVICES[@]}"; do printf " %d) %s\n" "$((i + 1))" "${SERVICES[$i]}"; done
+  read -rp "Pilih nomor: " i
+  [[ $i =~ ^[0-9]+$ ]] && (( i >= 1 && i <= ${#SERVICES[@]} )) || { err "Pilihan salah."; return; }
+  s=${SERVICES[$((i - 1))]}
+  if svc_restart "$s"; then msg "$s berhasil dimuat ulang."; else err "$s gagal."; fi
+}
+svc_cert() {
+  local a
+  [[ -n $DOMAIN ]] || { err "Domain belum diatur."; return; }
+  echo "Sertifikat sekarang: $(cert_days) hari lagi (diperbarui otomatis oleh certbot saat < 30 hari)."
+  certbot renew --cert-name "$DOMAIN" --deploy-hook "systemctl reload nginx" || warn "certbot melaporkan masalah."
+  read -rp "Paksa perpanjang sekarang? (batas Let's Encrypt: 5x/minggu) [y/N]: " a
+  if [[ $a == [yY] ]]; then
+    certbot renew --cert-name "$DOMAIN" --force-renewal --deploy-hook "systemctl reload nginx" \
+      && msg "Selesai. Sisa masa berlaku: $(cert_days) hari."
+  fi
+}
+svc_domain() {
+  local new old=$DOMAIN myip dip bak a c
+  [[ -n $old ]] || { err "Domain lama tidak terbaca."; return; }
+  read -rp "Domain baru: " new
+  [[ $new =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || { err "Format domain tidak valid."; return; }
+  [[ $new == "$old" ]] && { warn "Sama dengan domain sekarang."; return; }
+  myip=$(curl -s4 -m 5 ifconfig.me); dip=$(getent ahostsv4 "$new" | awk 'NR==1{print $1}')
+  if [[ -z $dip || $dip != "$myip" ]]; then
+    warn "DNS $new -> '${dip:-tidak ada}' tapi IP VPS = '${myip:--}'. Sertifikat akan gagal bila DNS belum benar."
+    read -rp "Lanjut juga? [y/N]: " a; [[ $a == [yY] ]] || return
+  fi
+  echo "Link semua akun Xray akan berganti domain (UUID/password tetap sama)."
+  read -rp "Ganti domain ke $new? [y/N]: " a; [[ $a == [yY] ]] || return
 
-# ---------------------------------------------------------------------
-#  Restart layanan
-# ---------------------------------------------------------------------
-# ---------------------------------------------------------------------
-#  Perbaiki izin Xray (config & log harus bisa dibaca user "nobody")
-# ---------------------------------------------------------------------
-xray_fix_perms() {
-  mkdir -p /var/log/xray
-  touch /var/log/xray/access.log /var/log/xray/error.log
-  chown -R nobody:nogroup /var/log/xray
-  chmod 755 /var/log/xray; chmod 644 /var/log/xray/*.log
-  chmod 755 "$(dirname "$XCFG")"; chmod 644 "$XCFG"
-  local out
-  if ! out=$(runuser -u nobody -- /usr/local/bin/xray run -test -config "$XCFG" 2>&1); then
-    err "Config masih bermasalah:"; grep -v 'Warning' <<<"$out" | tail -n 3
+  bak=$(mktemp); cp -a "$NGINX_CONF" "$bak"
+  c=$(<"$NGINX_CONF"); printf '%s\n' "${c/server_name $old;/server_name $old $new;}" > "$NGINX_CONF"
+  if ! nginx -t >/dev/null 2>&1 || ! systemctl reload nginx; then
+    cp -a "$bak" "$NGINX_CONF"; rm -f "$bak"; err "Nginx menolak konfigurasi, dikembalikan."; return
+  fi
+  if ! certbot certonly --webroot -w /var/www/certbot -d "$new" -m "${EMAIL:-admin@$new}" \
+         --agree-tos --no-eff-email -n; then
+    cp -a "$bak" "$NGINX_CONF"; nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    rm -f "$bak"; err "Gagal mengambil sertifikat untuk $new. Konfigurasi lama dipertahankan."; return
+  fi
+  DOMAIN=$new; write_nginx full
+  if ! nginx -t >/dev/null 2>&1; then
+    DOMAIN=$old; cp -a "$bak" "$NGINX_CONF"; systemctl reload nginx
+    rm -f "$bak"; err "Konfigurasi Nginx baru error, dikembalikan ke domain lama."; return
+  fi
+  systemctl reload nginx; conf_set DOMAIN "$new"; rm -f "$bak"
+  evt "Domain diganti: $old -> $new"
+  msg "Domain sekarang: $new. Bagikan ulang link akun Xray (menu Akun Xray > Info akun)."
+  read -rp "Hapus sertifikat domain lama ($old)? [y/N]: " a
+  if [[ $a == [yY] ]]; then certbot delete --cert-name "$old" -n >/dev/null 2>&1; fi
+}
+torrent_state() {
+  if jq -e '[.routing.rules[]? | select(.protocol != null) | select(.protocol | index("bittorrent"))] | length > 0' "$XCFG" >/dev/null 2>&1
+  then echo on; else echo off; fi
+}
+torrent_filter_on() {
+cat <<'EOF'
+["vless-ws","vmess-ws","trojan-ws"] as $tags
+| .inbounds |= map(if ((.tag // "") as $t | $tags | index($t)) then .sniffing = {enabled:true, destOverride:["http","tls"]} else . end)
+| (.routing.rules // []) as $r
+| .routing.rules = (
+    ($r | map(select(.inboundTag != null)))
+    + [{type:"field", protocol:["bittorrent"], outboundTag:"block"}]
+    + ($r | map(select(.inboundTag == null and (((.protocol // []) | index("bittorrent")) | not)))) )
+EOF
+}
+torrent_filter_off() {
+cat <<'EOF'
+.inbounds |= map(if ((.tag // "") | IN("vless-ws","vmess-ws","trojan-ws")) then del(.sniffing) else . end)
+| .routing.rules = ((.routing.rules // []) | map(select((((.protocol // []) | index("bittorrent")) | not))))
+EOF
+}
+torrent_set() {   # torrent_set on|off
+  case $1 in
+    on)  xray_mutate "$(torrent_filter_on)"  || return 1;;
+    off) xray_mutate "$(torrent_filter_off)" || return 1;;
+    *)   return 1;;
+  esac
+  conf_set TORRENT "$1"; TORRENT=$1
+}
+svc_torrent() {
+  local st a; st=$(torrent_state)
+  echo "Blokir torrent (BitTorrent) pada akun Xray: $st"
+  echo "(Hanya berlaku untuk VLESS/VMess/Trojan; akun SSH tidak terpengaruh. Xray akan di-restart.)"
+  if [[ $st == on ]]; then
+    read -rp "Matikan blokir torrent? [y/N]: " a; [[ $a == [yY] ]] || return
+    torrent_set off && evt "Blokir torrent Xray dimatikan" && msg "Blokir torrent: off"
+  else
+    read -rp "Aktifkan blokir torrent? [Y/n]: " a; [[ $a == [nN] ]] && return
+    torrent_set on && evt "Blokir torrent Xray diaktifkan" && msg "Blokir torrent: on"
+  fi
+}
+svc_sync() { xray_sync; }
+
+port_in_use() {
+  if command -v ss >/dev/null; then [[ -n $(ss -tlnH "( sport = :$1 )" 2>/dev/null) ]]
+  else (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; fi
+}
+dropbear_ports_check() {   # dropbear_ports_check <port1> <port2>
+  local p reserved sp; sp=$(ssh_port)
+  reserved=" 80 443 $sp $SSHWS_PORT 10001 10002 10003 $API_PORT "
+  [[ $1 != "$2" ]] || { err "Kedua port tidak boleh sama."; return 1; }
+  for p in "$1" "$2"; do
+    [[ $p =~ ^[0-9]+$ ]] && (( p >= 1 && p <= 65535 )) || { err "Port '$p' tidak valid (1-65535)."; return 1; }
+    if [[ $reserved == *" $p "* ]]; then err "Port $p dipakai layanan lain (SSH/Nginx/Xray)."; return 1; fi
+    if [[ " ${DB_PORTS[*]} " != *" $p "* ]] && port_in_use "$p"; then err "Port $p sedang dipakai proses lain."; return 1; fi
+  done
+}
+svc_dropbear() {
+  local n1 n2 p; local -a old=("${DB_PORTS[@]}")
+  echo "Port Dropbear sekarang: ${DB_PORTS[*]}"
+  read -rp "Port 1 [${DB_PORTS[0]}]: " n1; n1=${n1:-${DB_PORTS[0]}}
+  read -rp "Port 2 [${DB_PORTS[1]}]: " n2; n2=${n2:-${DB_PORTS[1]}}
+  if [[ "$n1 $n2" == "${DB_PORTS[*]}" ]]; then warn "Tidak ada perubahan."; return; fi
+  dropbear_ports_check "$n1" "$n2" || return
+  DB_PORTS=("$n1" "$n2"); write_dropbear_conf
+  systemctl restart dropbear 2>/dev/null; sleep "$XRAY_WAIT"
+  if ! systemctl is-active --quiet dropbear 2>/dev/null; then
+    err "Dropbear gagal berjalan dengan port baru; mengembalikan port lama (${old[*]})."
+    DB_PORTS=("${old[@]}"); write_dropbear_conf; systemctl restart dropbear 2>/dev/null
     return 1
   fi
-  systemctl restart xray
-  if svc_up xray; then msg "Izin diperbaiki, xray: aktif"; else err "xray belum aktif. Cek: journalctl -u xray -n 20"; fi
-  log "Izin Xray diperbaiki"
+  conf_set DROPBEAR_PORTS "${DB_PORTS[*]}"
+  if ufw_active; then
+    for p in "${DB_PORTS[@]}"; do ufw allow "$p"/tcp >/dev/null; done
+    for p in "${old[@]}"; do [[ " ${DB_PORTS[*]} " == *" $p "* ]] || ufw delete allow "$p"/tcp >/dev/null; done
+  fi
+  fail2ban_dropbear
+  evt "Port Dropbear diubah: ${old[*]} -> ${DB_PORTS[*]}"
+  msg "Port Dropbear sekarang: ${DB_PORTS[*]}. Akun tetap berlaku; beri tahu pengguna port barunya."
+}
+svc_fix() {   # periksa & perbaiki Xray yang mati
+  local out
+  xray_fix_perms && msg "Izin log/config diperbaiki untuk user layanan: $(xray_svc_user)"
+  if out=$(xray run -test -config "$XCFG" 2>&1); then msg "Konfigurasi Xray valid."
+  else err "Konfigurasi Xray TIDAK valid:"; printf '%s\n' "$out" | grep -v '\[Warning\]' | tail -5; return 1; fi
+  systemctl restart xray 2>/dev/null; sleep "$XRAY_WAIT"
+  xray_verify
 }
 
-svc_restart_one() {   # xray | nginx | ssh | dropbear
-  case $1 in
-    xray)     xray_collect; systemctl restart xray;;
-    nginx)    nginx -t >/dev/null 2>&1 || { err "Konfigurasi Nginx error, restart dibatalkan."; return 1; }
-              systemctl restart nginx;;
-    ssh)      sshd -t || { err "Konfigurasi sshd error, reload dibatalkan."; return 1; }
-              systemctl reload ssh 2>/dev/null || systemctl reload sshd;;
-    dropbear) systemctl restart dropbear;;
-  esac
-  if svc_up "$1"; then msg "$1: aktif"; else err "$1: tidak aktif. Cek: journalctl -u $1 -n 30"; fi
-  log "Layanan $1 di-restart"
+svc_menu() {
+  local c act
+  while true; do
+    clear; banner "$(ui_w)" "LAYANAN"
+    printf " ${C}[1]${N} %-18s${C}[4]${N} %s\n" "Status layanan" "Perpanjang TLS"
+    printf " ${C}[2]${N} %-18s${C}[5]${N} %s\n" "Restart semua"  "Ganti domain"
+    printf " ${C}[3]${N} %-18s${C}[6]${N} %s\n" "Restart satu"   "Sinkron Xray"
+    printf " ${C}[7]${N} %-18s${C}[8]${N} %s\n" "Blok torrent ($(torrent_state))" "Perbaiki Xray"
+    printf " ${C}[9]${N} %-18s${C}[0]${N} %s\n\n" "Port Dropbear" "Kembali"
+    read -rp " Pilih: " c || return
+    act=""
+    case $c in
+      1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
+      4) act=cert;;   5) act=domain;;      6) act=sync;;  7) act=torrent;;  8) act=fix;;  9) act=dropbear;;  0) return;;
+    esac
+    [[ -z $act ]] && continue
+    ( flock 9; "svc_$act" ) 9>/var/lock/tunnel.lock
+    load_conf
+    echo; pause
+  done
 }
 
-svc_restart() {
-  local c s
-  echo " 1) Xray        2) Nginx"
-  echo " 3) SSH (reload, sesi tetap)"
-  echo " 4) Dropbear    5) Semua"
-  read -rp "Pilih: " c || return
-  case $c in
-    1) svc_restart_one xray;;
-    2) svc_restart_one nginx;;
-    3) svc_restart_one ssh;;
-    4) svc_restart_one dropbear;;
-    5) for s in xray nginx ssh dropbear; do svc_restart_one "$s"; done;;
-    *) return;;
-  esac
-  if [[ $c == 1 || $c == 4 || $c == 5 ]]; then
-    warn "Koneksi Xray/Dropbear yang berjalan terputus sebentar."
+# =====================================================================
+#  BACKUP & RESTORE
+# =====================================================================
+backup_make() {   # backup_make <passphrase|""> [prefix]  -> hasil: $BK_FILE
+  local pw=${1:-} prefix=${2:-tunnel-backup} ts t out u
+  ts=$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
+  t=$(mktemp -d)
+  [[ -f $CONF ]]    && cp "$CONF" "$t/tunnel.conf"
+  [[ -f $SSHDB ]]   && cp "$SSHDB" "$t/ssh.db"
+  [[ -f $XDB ]]     && cp "$XDB" "$t/xray.db"
+  [[ -f $TRAFFIC ]] && cp "$TRAFFIC" "$t/traffic.db"
+  [[ -f $TRIALDB ]] && cp "$TRIALDB" "$t/trial.db"
+  [[ -f $USAGE ]]   && cp "$USAGE" "$t/usage.db"
+  : > "$t/ssh-shadow.txt"
+  while IFS='|' read -r u _; do
+    [[ -n $u ]] && getent shadow "$u" | awk -F: '{print $1":"$2}' >> "$t/ssh-shadow.txt"
+  done < "$SSHDB"
+  printf 'versi=%s\ndomain=%s\ntanggal=%s\nserver=%s\nakun_ssh=%s\nakun_xray=%s\n' \
+    "$VERSION" "${DOMAIN:--}" "$(date '+%F %T')" "$(hostname)" \
+    "$(grep -c . "$SSHDB" 2>/dev/null)" "$(grep -c . "$XDB" 2>/dev/null)" > "$t/backup-info.txt"
+  out=$BACKUP_DIR/$prefix-$ts.tar.gz
+  if ! tar -czf "$out" -C "$t" .; then rm -rf "$t"; return 1; fi
+  rm -rf "$t"
+  if [[ -n $pw ]]; then
+    if printf '%s' "$pw" | openssl enc -aes-256-cbc -pbkdf2 -salt -in "$out" -out "$out.enc" -pass stdin 2>/dev/null; then
+      rm -f "$out"; out=$out.enc
+    else
+      rm -f "$out" "$out.enc"; return 1
+    fi
+  fi
+  chmod 600 "$out"; BK_FILE=$out
+  if [[ $prefix == tunnel-backup ]]; then      # simpan 10 backup terbaru
+    ls -1t "$BACKUP_DIR"/tunnel-backup-* 2>/dev/null | tail -n +11 | xargs -r rm -f
   fi
   return 0
 }
 
-# ---------------------------------------------------------------------
-#  Backup & restore
-#  Isi backup: tunnel.conf, ssh.db, xray.db, dan hash password akun SSH.
-#  Klien Xray dibangun ulang dari xray.db, jadi config.json tidak disalin
-#  (aman dipulihkan ke VPS baru yang sudah di-install).
-# ---------------------------------------------------------------------
-backup_make() {   # backup_make <awalan-nama>  -> cetak path file
-  local ts dir out u h
-  ts=$(date +%Y%m%d-%H%M%S); dir=$(mktemp -d); out=/root/$1-$ts.tgz
-  mkdir -p "$dir/tunnel"
-  cp -a "$CONF" "$SSHDB" "$XDB" "$dir/tunnel/" 2>/dev/null
-  : > "$dir/ssh-shadow.txt"
+backup_create() {
+  local p1 p2="" a sz
+  echo "Backup berisi hash password SSH, UUID Xray, dan token Telegram."
+  echo "Disarankan memakai passphrase (enkripsi AES-256). Kosongkan = tanpa enkripsi."
+  read -rsp "Passphrase: " p1; echo
+  if [[ -n $p1 ]]; then
+    read -rsp "Ulangi passphrase: " p2; echo
+    [[ $p1 == "$p2" ]] || { err "Passphrase tidak sama."; return; }
+  fi
+  backup_make "$p1" tunnel-backup || { err "Backup gagal."; return; }
+  sz=$(du -h "$BK_FILE" | cut -f1)
+  msg "Backup dibuat: $BK_FILE ($sz)"
+  echo " Unduh ke HP/PC:  scp root@${DOMAIN:-IP_VPS}:$BK_FILE ."
+  [[ -z $p1 ]] && warn "Tanpa enkripsi. Simpan di tempat aman dan jangan dibagikan."
+  if [[ -n ${TG_TOKEN:-} && -n $p1 ]]; then
+    read -rp "Kirim ke Telegram? [y/N]: " a
+    if [[ $a == [yY] ]]; then
+      if tg_send_file "$BK_FILE" "Backup Tunnel Manager $(date +%F)"; then msg "Terkirim."; else err "Gagal mengirim."; fi
+    fi
+  elif [[ -n ${TG_TOKEN:-} ]]; then
+    echo " (Kirim ke Telegram hanya tersedia untuk backup terenkripsi.)"
+  fi
+  evt "Backup dibuat: ${BK_FILE##*/}"
+}
+
+backup_list() {
+  [[ -d $BACKUP_DIR ]] && [[ -n $(ls -A "$BACKUP_DIR" 2>/dev/null) ]] || { echo "Belum ada backup."; return; }
+  echo "Folder: $BACKUP_DIR"
+  ( cd "$BACKUP_DIR" && ls -lht --time-style=long-iso | awk 'NR>1{printf "  %-6s %s %s  %s\n",$5,$6,$7,$8}' )
+}
+
+_conf_val() {   # _conf_val <file> <kunci>  -> nilai (hanya karakter aman, tanpa eksekusi)
+  local v; v=$(awk -v k="$2" -F= '$1==k{print substr($0,index($0,"=")+1); exit}' "$1" 2>/dev/null)
+  [[ $v =~ ^[A-Za-z0-9:_.@/-]*$ ]] && printf '%s' "$v"
+}
+
+_restore_apply() {   # _restore_apply <folder-hasil-ekstrak>
+  local x=$1 u exp lim st hash r tg tgc mo old_dom n_ssh=0 n_x=0 skipped=0
+  local -a rows=()
+  if backup_make "" pre-restore; then msg "Cadangan kondisi sekarang: $BK_FILE"; fi
+
+  # 1. hapus akun SSH tunnel lama yang tidak ada di backup
   while IFS='|' read -r u _; do
     [[ -z $u ]] && continue
-    h=$(getent shadow "$u" | cut -d: -f2)
-    [[ -n $h ]] && printf '%s:%s\n' "$u" "$h" >> "$dir/ssh-shadow.txt"
-  done < "$SSHDB"
-  ( umask 077; tar -czf "$out" -C "$dir" . ) && chmod 600 "$out"
-  rm -rf "$dir"; echo "$out"
-}
+    db_has "$x/ssh.db" 1 "$u" || ssh_del_core "$u"
+  done < <(cat "$SSHDB")
 
-xray_rebuild_clients() {   # isi ulang klien tiap inbound dari xray.db (akun aktif saja)
-  local arr
-  arr=$(jq -Rn '[inputs | split("|") | select(length >= 5 and .[4] == "active") | {p:.[0], u:.[1], s:.[2]}]' "$XDB") || return 1
-  xray_mutate --argjson a "$arr" '
-    .inbounds |= map(
-      if   .tag == "vless-ws"  then .settings.clients = [ $a[] | select(.p == "vless")  | {id:.s, email:.u} ]
-      elif .tag == "vmess-ws"  then .settings.clients = [ $a[] | select(.p == "vmess")  | {id:.s, alterId:0, email:.u} ]
-      elif .tag == "trojan-ws" then .settings.clients = [ $a[] | select(.p == "trojan") | {password:.s, email:.u} ]
-      else . end)'
-}
-
-restore_backup() {
-  local -a files rows; local i pick f tmp u exp lim st h r
-  mapfile -t files < <(ls -1t /root/tunnel-backup-*.tgz 2>/dev/null | head -10)
-  if (( ${#files[@]} > 0 )); then
-    for i in "${!files[@]}"; do echo " $((i + 1))) ${files[$i]##*/}"; done
-  else
-    echo " (belum ada backup di /root)"
-  fi
-  read -rp "Nomor atau path file backup: " pick || return
-  f=""
-  if [[ $pick =~ ^[0-9]+$ ]]; then (( pick >= 1 )) && f=${files[pick-1]:-}; else f=$pick; fi
-  [[ -f $f ]] || { err "File backup tidak ditemukan."; return; }
-
-  if tar -tzf "$f" 2>/dev/null | grep -qE '(^/|(^|/)\.\.(/|$))'; then err "Isi backup tidak aman."; return; fi
-  tmp=$(mktemp -d)
-  if ! tar -xzf "$f" -C "$tmp" --no-same-owner 2>/dev/null \
-     || [[ ! -f $tmp/tunnel/ssh.db || ! -f $tmp/tunnel/xray.db || ! -f $tmp/ssh-shadow.txt ]]; then
-    rm -rf "$tmp"; err "Berkas backup rusak atau bukan backup Tunnel Manager."; return
-  fi
-  if ! awk -F'|' 'NF && NF < 4 {b=1} END{exit b}' "$tmp/tunnel/ssh.db" \
-     || ! awk -F'|' 'NF && NF < 5 {b=1} END{exit b}' "$tmp/tunnel/xray.db"; then
-    rm -rf "$tmp"; err "Format database di backup tidak valid."; return
-  fi
-
-  warn "Restore MENGGANTI semua akun SSH & Xray saat ini dengan isi backup."
-  read -rp "Lanjut? [y/N]: " r; [[ $r == [yY] ]] || { rm -rf "$tmp"; return; }
-
-  msg "Backup kondisi saat ini: $(backup_make tunnel-prerestore)"
-  xray_collect                                   # buang counter yang masih di memori
-
-  mapfile -t rows < "$SSHDB"                     # hapus akun SSH yang tidak ada di backup
-  for r in "${rows[@]}"; do
-    IFS='|' read -r u _ <<<"$r"; [[ -z $u ]] && continue
-    db_has "$tmp/tunnel/ssh.db" 1 "$u" || ssh_del_core "$u"
-  done
-
-  install -m 600 "$tmp/tunnel/ssh.db" "$SSHDB"
-  install -m 600 "$tmp/tunnel/xray.db" "$XDB"
-
-  while IFS='|' read -r u exp lim st; do         # buat ulang akun SSH + password lama
+  # 2. buat / perbarui akun SSH dari backup (password dipulihkan dari hash)
+  while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
-    h=$(awk -F: -v u="$u" '$1==u{print substr($0, length(u) + 2); exit}' "$tmp/ssh-shadow.txt")
+    hash=$(awk -F: -v u="$u" '$1==u{print $2; exit}' "$x/ssh-shadow.txt" 2>/dev/null)
+    if [[ -z $hash ]]; then warn "$u: hash password tidak ada di backup, dilewati."; skipped=$((skipped + 1)); continue; fi
     if id "$u" &>/dev/null; then
-      usermod -aG "$TUNNEL_GROUP" "$u"; chage -E "$exp" "$u"
-    else
-      useradd -M -s /usr/sbin/nologin -G "$TUNNEL_GROUP" -e "$exp" "$u" || { warn "Gagal membuat $u"; continue; }
+      if ! db_has "$SSHDB" 1 "$u"; then
+        warn "$u: sudah ada di sistem dan bukan akun tunnel, dilewati."; skipped=$((skipped + 1)); continue
+      fi
+      chage -E "$exp" "$u"
+    elif ! useradd -M -s /usr/sbin/nologin -e "$exp" "$u"; then
+      warn "$u: gagal dibuat, dilewati."; skipped=$((skipped + 1)); continue
     fi
-    [[ -n $h ]] && echo "$u:$h" | chpasswd -e
-    if [[ $st == locked ]]; then
-      [[ $h == '!'* ]] || usermod -L "$u"
-    else
-      usermod -U "$u" 2>/dev/null
-    fi
-  done < "$SSHDB"
+    usermod -p "$hash" "$u"
+    rows+=("$u|$exp|$lim|$st"); n_ssh=$((n_ssh + 1))
+  done < "$x/ssh.db"
+  : > "$SSHDB"; for r in "${rows[@]}"; do echo "$r" >> "$SSHDB"; done
 
-  xray_rebuild_clients || warn "Klien Xray gagal dibangun ulang; periksa config dan jalankan restore lagi."
-  rm -rf "$tmp"
-  evt "Restore backup: ${f##*/}"
-  msg "Restore selesai."
+  # 3. Xray: database + daftar klien di config
+  cat "$x/xray.db" > "$XDB"
+  xray_sync || warn "Sinkronisasi Xray gagal; coba menu Layanan > Sinkron Xray."
+  n_x=$(grep -c . "$XDB")
+
+  # 4. riwayat trafik & pengaturan (Telegram, dasbor login); domain TIDAK ditimpa
+  [[ -f $x/traffic.db ]] && cat "$x/traffic.db" > "$TRAFFIC"
+  [[ -f $x/trial.db ]]   && cat "$x/trial.db" > "$TRIALDB"
+  [[ -f $x/usage.db ]]   && cat "$x/usage.db" > "$USAGE"
+  if [[ -f $x/tunnel.conf ]]; then
+    tg=$(_conf_val "$x/tunnel.conf" TG_TOKEN); tgc=$(_conf_val "$x/tunnel.conf" TG_CHAT)
+    mo=$(_conf_val "$x/tunnel.conf" MOTD);     old_dom=$(_conf_val "$x/tunnel.conf" DOMAIN)
+    if [[ -n $tg && -n $tgc ]]; then conf_set TG_TOKEN "$tg"; conf_set TG_CHAT "$tgc"; TG_TOKEN=$tg; TG_CHAT=$tgc; fi
+    if [[ $mo == on || $mo == off ]]; then conf_set MOTD "$mo"; MOTD=$mo; fi
+    motd_apply
+  fi
+
+  evt "Restore selesai: $n_ssh akun SSH, $n_x akun Xray (dilewati: $skipped)"
+  msg "Restore selesai: $n_ssh akun SSH, $n_x akun Xray, $skipped dilewati."
+  if [[ -n $old_dom && $old_dom != "$DOMAIN" ]]; then
+    warn "Domain backup ($old_dom) berbeda dengan domain sekarang ($DOMAIN)."
+    warn "UUID/password tetap sama, tetapi link Xray harus dibagikan ulang."
+  fi
+  return 0
+}
+
+backup_restore() {
+  command -v xray >/dev/null && [[ -f $XCFG ]] || { err "Xray belum terpasang. Pasang dulu: bash tunnel.sh install, lalu restore."; return; }
+  local -a files; local i f t tgz pw a
+  mapfile -t files < <(ls -1t "$BACKUP_DIR"/*.tar.gz "$BACKUP_DIR"/*.tar.gz.enc 2>/dev/null)
+  if (( ${#files[@]} > 0 )); then
+    echo "Backup di $BACKUP_DIR:"
+    for i in "${!files[@]}"; do printf "  %d) %s\n" "$((i + 1))" "${files[$i]##*/}"; done
+  fi
+  echo "(Backup dari VPS lain: unggah dulu ke VPS ini, lalu isi path lengkapnya.)"
+  read -rp "Nomor backup atau path file: " i
+  if [[ $i =~ ^[0-9]+$ ]] && (( i >= 1 && i <= ${#files[@]} )); then f=${files[$((i - 1))]}; else f=$i; fi
+  [[ -f $f ]] || { err "File tidak ditemukan."; return; }
+  t=$(mktemp -d); mkdir "$t/x"; tgz=$f
+  if [[ $f == *.enc ]]; then
+    read -rsp "Passphrase: " pw; echo
+    tgz=$t/b.tar.gz
+    printf '%s' "$pw" | openssl enc -d -aes-256-cbc -pbkdf2 -in "$f" -out "$tgz" -pass stdin 2>/dev/null \
+      || { err "Passphrase salah atau file rusak."; rm -rf "$t"; return; }
+  fi
+  if ! tar -xzf "$tgz" -C "$t/x" 2>/dev/null || [[ ! -f $t/x/ssh.db || ! -f $t/x/xray.db ]]; then
+    err "Berkas backup tidak valid."; rm -rf "$t"; return
+  fi
+  echo "------------------------------------------"
+  cat "$t/x/backup-info.txt" 2>/dev/null
+  echo "------------------------------------------"
+  warn "Restore MENGGANTI semua akun SSH/Xray yang ada sekarang."
+  read -rp "Ketik YA untuk melanjutkan: " a
+  if [[ $a == YA ]]; then _restore_apply "$t/x"; else warn "Dibatalkan."; fi
+  rm -rf "$t"
 }
 
 backup_menu() {
-  local c out
-  echo " 1) Buat backup   2) Restore dari backup"
-  read -rp "Pilih: " c || return
-  case $c in
-    1) out=$(backup_make tunnel-backup)
-       msg "Backup tersimpan: $out"
-       warn "Berisi password & UUID akun. Simpan aman, jangan dibagikan.";;
-    2) restore_backup;;
-  esac
-  return 0
+  local c act
+  while true; do
+    clear; banner "$(ui_w)" "BACKUP & RESTORE"
+    printf " ${C}[1]${N} Buat backup\n"
+    printf " ${C}[2]${N} Daftar backup\n"
+    printf " ${C}[3]${N} Restore dari backup\n"
+    printf " ${C}[0]${N} Kembali\n\n"
+    read -rp " Pilih: " c || return
+    act=""
+    case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 0) return;; esac
+    [[ -z $act ]] && continue
+    ( flock 9; "backup_$act" ) 9>/var/lock/tunnel.lock
+    load_conf
+    echo; pause
+  done
 }
 
-submenu() {   # prefix judul label-menu-8
-  local p=$1 t=$2 l8=$3 c act
+submenu() {   # prefix judul label-menu-8 [label-menu-c]
+  local p=$1 t=$2 l8=$3 lc=${4:-} c act
   while true; do
     clear
     banner "$(ui_w)" "$t"
@@ -1096,15 +1607,19 @@ submenu() {   # prefix judul label-menu-8
     printf " ${C}[2]${N} %-17s${C}[6]${N} %s\n" "Daftar akun"    "Buka kunci"
     printf " ${C}[3]${N} %-17s${C}[7]${N} %s\n" "Cek user login" "Hapus akun"
     printf " ${C}[4]${N} %-17s${C}[8]${N} %s\n" "Perpanjang"     "$l8"
+    printf " ${C}[9]${N} %-17s${C}[a]${N} %s\n" "Info akun" "Reset kredensial"
+    if [[ -n $lc ]]; then printf " ${C}[b]${N} %-17s${C}[c]${N} %s\n" "Akun trial" "$lc"
+    else printf " ${C}[b]${N} Akun trial\n"; fi
     printf " ${C}[0]${N} Kembali\n\n"
-    read -rp " Pilih: " c || exit 0
+    read -rp " Pilih: " c || return; c=${c,,}
     act=""
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
-      5) act=lock;; 6) act=unlock;; 7) act=del;; 8) act=extra;; 0) return;;
+      5) act=lock;; 6) act=unlock;; 7) act=del;; 8) act=extra;; 9) act=view;;
+      a) act=reset;; b) act=trial;; c) [[ -n $lc ]] && act=top;; 0) return;;
     esac
     [[ -z $act ]] && continue
-    locked "${p}_$act"
+    ( flock 9; "${p}_$act" ) 9>/var/lock/tunnel.lock
     echo; pause
   done
 }
@@ -1118,13 +1633,12 @@ main_menu() {
     echo
     read -rp " Pilih: " c || exit 0
     case $c in
-      1) submenu ssh  "AKUN SSH"  "Batas login";;
-      2) submenu xray "AKUN XRAY" "Atur kuota";;
-      3) svc_status; echo; pause;;
+      1) submenu ssh  "AKUN SSH"  "Batas login" "";;
+      2) submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun";;
+      3) svc_menu;;
       4) tg_setup; echo; pause;;
-      5) locked svc_restart; echo; pause;;
-      6) locked backup_menu; echo; pause;;
-      7) locked xray_fix_perms; echo; pause;;
+      5) motd_toggle; echo; pause;;
+      6) backup_menu;;
       0) exit 0;;
     esac
   done
@@ -1135,12 +1649,17 @@ main() {
     install) install_all;;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
-    fix)     need_root; load_conf; xray_fix_perms;;
     info)    need_root; load_conf; dashboard;;
+    fix)     need_root; load_conf; svc_fix;;
+    motd)    need_root; load_conf
+             case "${2:-}" in
+               on|off) motd_set "$2";;
+               *) echo "Pemakaian: $0 motd {on|off}"; exit 1;;
+             esac;;
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|cron|fix}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install|upgrade|menu|info|fix|motd|cron}"; exit 1;;
   esac
 }
 

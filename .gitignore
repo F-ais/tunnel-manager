@@ -5,3 +5,7 @@
 tunnel.conf
 config.json
 .tgonce
+*.tar.gz
+*.enc
+tunnel-backup*
+pre-restore*

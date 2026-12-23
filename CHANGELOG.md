@@ -1,0 +1,136 @@
+# Changelog
+
+Semua perubahan penting pada Tunnel Manager dicatat di sini.
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi
+mengikuti [Semantic Versioning](https://semver.org/lang/id/) secara garis besar.
+Tanggal rilis diisi saat tag versi dibuat di GitHub.
+
+**Cara memperbarui VPS yang sudah terpasang** (berlaku untuk semua versi di bawah):
+
+```bash
+wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tunnel.sh
+bash tunnel.sh upgrade
+```
+
+## [2.7]
+
+### Ditambahkan
+- **Menu Layanan → Port Dropbear**: mengganti kedua port Dropbear (bawaan 109 dan 143). Memeriksa port tidak sama,
+  1-65535, bukan port SSH/Nginx/Xray, dan tidak sedang dipakai proses lain. Memperbarui `ufw` (membuka yang baru,
+  menutup yang lama) dan jail fail2ban. Bila Dropbear gagal start dengan port baru, port lama dipulihkan otomatis.
+  Pilihan disimpan di conf sehingga `upgrade` tidak mengembalikannya ke bawaan.
+- **Proteksi brute-force Dropbear** lewat fail2ban (jail `tunnel-dropbear`, filter khusus). Filter bawaan fail2ban hanya
+  menangkap sebagian kegagalan: Dropbear terbaru tidak mencatat IP pada "Login attempt for nonexistent user" dan format
+  "Exit before auth" berubah. Diuji terhadap log Dropbear asli (filter khusus: 6 baris tertangkap, filter bawaan: 3).
+- `tests/test_realdropbear.sh`: uji dengan Dropbear dan fail2ban asli (otomatis dilewati bila tidak terpasang).
+
+### Diperbaiki
+- Deteksi `ufw`: status "inactive" sebelumnya dianggap aktif karena mengandung kata "active".
+- `python3-systemd` dipasang eksplisit agar backend journald fail2ban berfungsi di semua distro yang didukung.
+
+### Catatan upgrade
+- Jalankan `bash tunnel.sh upgrade`: jail fail2ban untuk Dropbear dipasang otomatis.
+
+## [2.6]
+
+### Diperbaiki (penting: instalasi gagal / Xray mati)
+- **Semua perubahan konfigurasi Xray ditolak** oleh Xray terbaru karena berkas sementara tidak berekstensi `.json`
+  ("Failed to get format of ..."). Akibatnya `install` berhenti di tengah jalan sebelum Xray dijalankan, dan menambah
+  atau mengubah akun juga gagal. Kini berkas sementara berekstensi `.json`, dan alasan penolakan dari Xray ditampilkan.
+- **Izin log dan config Xray salah**: skrip instal resmi Xray menjalankan layanan sebagai user `xray`, sedangkan script
+  memberikan log kepada `nobody`, sehingga Xray tidak bisa menulis log dan gagal start. User layanan kini dibaca
+  dari unit systemd (cadangan: `xray`, lalu `nobody`); folder log mode 700, config mode 640.
+- **Restart Xray kini diverifikasi**: bila gagal aktif, script memperbaiki izin, mencoba lagi, lalu mengembalikan
+  konfigurasi sebelumnya dan menampilkan log. Install juga menjalankan Xray dengan konfigurasi dasar sebelum menambah
+  fitur dan menutup dengan pengecekan "Xray berjalan".
+- **Nginx gagal start di VPS tanpa IPv6** (`listen [::]` tanpa dukungan IPv6). Baris IPv6 kini hanya ditulis bila IPv6 aktif.
+- **IP asli klien tidak tercatat**: Xray mengabaikan `X-Forwarded-For` kecuali `sockopt.trustedXForwardedFor`
+  dikonfigurasi. Kini diatur pada semua inbound WebSocket (Nginx menimpa header dari klien, jadi tidak bisa dipalsukan).
+- Pemasangan ulang aman: sertifikat yang masih berlaku dipertahankan (`--keep-until-expiring`) dan akun Xray dipulihkan
+  dari database.
+- Kolom "AKTIF" pada cek login Xray tidak lagi menampilkan mikrodetik.
+
+### Ditambahkan
+- `tunnel fix` dan menu **Layanan → Perbaiki Xray** untuk memeriksa dan memperbaiki Xray yang mati.
+- `tests/test_realxray.sh`: uji integrasi dengan Xray asli (validasi konfigurasi, lalu lintas VLESS+WS, statistik kuota,
+  IP asli klien, jalur SSH-WS). Otomatis dilewati bila Xray tidak tersedia. Tiruan Xray di uji lain kini juga menolak
+  berkas tanpa `.json`.
+
+### Catatan upgrade
+- Jalankan `bash tunnel.sh upgrade`: izin log/config diperbaiki dan konfigurasi Xray diperbarui. Bila Xray sudah mati,
+  `tunnel fix` juga bisa dipakai.
+- Xray 26.x memberi peringatan bahwa Trojan tanpa flow dan WebSocket "deprecated"; keduanya masih berfungsi.
+
+## [2.5]
+
+### Ditambahkan
+- **Blokir torrent** untuk akun Xray (sniffing + aturan routing BitTorrent). Menu: Layanan → Blok torrent.
+- **Reset kredensial**: UUID/password Xray baru (link lama langsung mati) dan password SSH baru
+  (sesi yang sedang berjalan diputus; akun terkunci tetap terkunci).
+- **Akun trial** SSH dan Xray: durasi 1 jam / 3 jam / 1 hari, nama otomatis, dihapus otomatis oleh cron.
+  Trial yang diperpanjang menjadi akun biasa.
+- **Trafik per akun** (Xray): tabel hari ini / 7 hari / total dan riwayat 7 hari per akun. Data harian
+  disimpan 14 hari di `/etc/tunnel/usage.db`.
+- Paket uji otomatis di folder `tests/` (`bash tests/run.sh`).
+
+### Diperbaiki
+- Menu berputar tanpa henti dan menghabiskan CPU bila input tertutup (misalnya koneksi SSH terputus
+  saat menu terbuka). Semua menu kini keluar sendiri.
+- Port OpenSSH kosong bila `sshd -T` gagal, yang bisa merusak konfigurasi Xray. Kini memakai port 22 sebagai cadangan.
+
+### Catatan upgrade
+- Blokir torrent otomatis **aktif** saat upgrade. Matikan lewat Layanan → Blok torrent bila tidak diinginkan.
+- `trial.db` dan `usage.db` ikut dibackup dan dipulihkan.
+
+## [2.4]
+
+### Ditambahkan
+- **Info akun**: tampilkan ulang detail akun dan link Xray. Untuk SSH, tersedia pembuatan password baru
+  (password lama tidak disimpan sehingga tidak bisa ditampilkan).
+- **Backup & restore**: backup akun, hash password SSH, riwayat trafik, dan pengaturan Telegram; enkripsi
+  AES-256 opsional; kirim ke Telegram (hanya yang terenkripsi); restore dengan cadangan otomatis
+  `pre-restore-*`. Restore tidak menimpa domain dan tidak menyentuh user sistem non-tunnel.
+- **Menu Layanan**: status, restart semua/satu layanan, perpanjang sertifikat TLS, ganti domain
+  (dengan rollback otomatis bila sertifikat gagal), dan sinkronisasi klien Xray dari database.
+
+## [2.3]
+
+### Ditambahkan
+- **Dasbor otomatis saat login root** lewat `/etc/profile.d` (`tunnel motd on|off`, atau menu 5).
+- **Ringkasan trafik Xray harian** (hari ini dan kemarin) di dasbor; riwayat 14 hari.
+
+## [2.2]
+
+### Diubah
+- Dasbor dirombak: bar penggunaan CPU/RAM/Disk berwarna, tabel akun SSH dan Xray, bagian peringatan yang
+  hanya muncul saat perlu (TLS hampir habis, layanan mati, akun hampir kadaluarsa, kuota hampir/sudah habis),
+  menu dikelompokkan, dan lebar menyesuaikan terminal (ringkas 44 kolom / lebar 64+ kolom).
+
+### Diperbaiki
+- Spasi sisa di baris status layanan yang bisa membuat baris berpindah di terminal 44 kolom.
+- Subjudul banner tidak rata tengah pada locale non-UTF-8.
+- Peringatan panjang dipecah ke beberapa baris, tidak lagi terpotong.
+
+## [2.1]
+
+### Ditambahkan
+- Dasbor ringkasan di menu utama (OS, domain, IP, uptime, CPU, RAM, disk, TLS, status layanan, jumlah akun
+  dan yang sedang online) dan perintah `tunnel info`.
+
+## [2.0]
+
+### Ditambahkan
+- **Kuota trafik per akun Xray** berdasarkan Stats API; akun dinonaktifkan otomatis saat kuota habis.
+- **SSH over WebSocket** (`/ssh-ws` di port 443) dan **Dropbear** (port 109 dan 143).
+- **Notifikasi Telegram** (akun dibuat, diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login
+  terlampaui, dan pengingat sehari sebelum kadaluarsa).
+- **IP asli klien** pada cek login Xray (Nginx meneruskan `X-Forwarded-For`).
+- Perintah `upgrade` untuk menaikkan instalasi lama tanpa kehilangan akun.
+- Batas login bersamaan untuk SSH diterapkan oleh cron.
+
+## [1.0]
+
+### Ditambahkan
+- Rilis awal: instalasi OpenSSH + Xray (VLESS, VMess, Trojan over WebSocket + TLS lewat Nginx dan Let's Encrypt).
+- Menu buat akun, daftar akun, cek user login, perpanjang, kunci / buka kunci, dan hapus untuk SSH dan Xray.
+- Penghapusan akun kadaluarsa otomatis lewat cron.
