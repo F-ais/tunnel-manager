@@ -12,6 +12,16 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.8]
+
+### Diubah
+- Tampilan tanpa garis samping; dasbor, peringatan, dan menu dalam satu blok; nomor menu dalam `[ ]`.
+- Urutan menu utama: 1 SSH, 2 Xray, 3 Layanan, 4 Log, 5 Backup, 6 Telegram, 7 Dasbor login, 8 Nama usaha.
+- Dasbor diringkas: baris Port, Waktu, load, Watchdog, Protokol, dan tabel akun tidak lagi ditampilkan.
+
+### Diperbaiki
+- Pengaturan SSH ditulis ke `00-tunnel.conf` agar login password tidak dikalahkan konfigurasi bawaan VPS.
+
 ## [3.5]
 
 ### Diubah

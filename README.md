@@ -175,7 +175,7 @@ yang terbesar, lalu riwayat 7 hari satu akun dalam bentuk bar. Data harian disim
 
 ### Blokir torrent (Xray)
 
-Menu **Layanan > Blok torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
+Menu **Layanan > Anti-torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
 protokol BitTorrent, supaya server tidak bermasalah dengan penyedia VPS karena keluhan abuse.
 Aktif secara default pada instalasi baru dan upgrade (bisa dimatikan). Pemblokiran bersifat
 *best effort*: torrent yang terenkripsi penuh atau lewat port acak kadang lolos deteksi, dan **akun SSH tidak
@@ -210,7 +210,7 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
 
 ### Watchdog, backup otomatis, uninstall
 
-- `tunnel watchdog on|off` (atau menu Layanan > `w`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- `tunnel watchdog on|off` (atau menu Layanan > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
 - Backup otomatis: menu Backup & restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
 - `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 
