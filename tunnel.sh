@@ -75,9 +75,9 @@ F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 # Palet tampilan (256 warna). Set NO_COLOR=1 untuk mematikan semua warna.
 if [[ -z ${NO_COLOR:-} ]]; then
   R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
-  D=$'\e[38;5;242m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
+  D=$'\e[38;5;247m'; TX=$'\e[38;5;253m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
 else
-  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""
+  R=""; G=""; Y=""; C=""; D=""; TX=""; B=""; N=""; J=""
 fi
 PILIH=" ${C}❯${N} Pilih: "
 
@@ -1596,29 +1596,51 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
+PELANGI=(196 202 208 214 220 226 154 82 48 51 45 39 33 63 99 135 171 207)
+pelangi() {   # pelangi <teks> <kolom-awal> <lebar-total>  -> warna tiap huruf menurut kolomnya
+  local LC_ALL=C.UTF-8 i
+  if [[ -z $N ]]; then printf '%s' "$1"; return; fi
+  for (( i=0; i<${#1}; i++ )); do
+    printf '\e[38;5;%sm%s' "${PELANGI[($2 + i) * ${#PELANGI[@]} / $3]}" "${1:i:1}"
+  done
+  printf '%s' "$N"
+}
 _tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah (dipakai bingkai; memakai W & garis miliknya)
   if [[ -n ${3:-} ]]; then
-    printf '%s%s─ %s%s%s %s%s%s\n' "$D" "$1" "$N$B$C" "$3" "$N$D" "${garis:0:$(( W - ${#3} - 3 ))}" "$2" "$N"
+    pelangi "$1─[ " 0 $(( W + 2 ))
+    printf '%s%s%s' "$B$TX" "$3" "$N"
+    pelangi " ]${garis:0:$(( W - ${#3} - 5 ))}$2" $(( ${#3} + 4 )) $(( W + 2 ))
   else
-    printf '%s%s%s%s%s\n' "$D" "$1" "$garis" "$2" "$N"
+    pelangi "$1$garis$2" 0 $(( W + 2 ))
   fi
+  echo
 }
-spanduk() {   # spanduk <teks>  -> bilah judul: nama di kiri, versi di kanan
-  local LC_ALL=C.UTF-8 W t=$1 v="v$VERSION"
+spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
+  local LC_ALL=C.UTF-8 W t=$1 rapat="" i n kiri warna=("${PELANGI[@]}")
   W=$(( $(ui_w) + 2 ))
-  printf '%s%s %s%*s%s %s\n' "$J" "$B" "$t" $(( W - ${#t} - ${#v} - 2 )) "" "$v" "$N"
-}
-waktu_server() {   # "24 Des 2026 · 10:30 WIB"
-  local b=(Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des)
-  echo "$(date +%-d) ${b[$(date +%-m) - 1]} $(date '+%Y · %H:%M %Z')"
+  # nama berhuruf besar direnggangkan bila masih muat
+  if [[ $t != *[a-z]* ]] && (( ${#t} * 2 + 1 <= W )); then
+    for (( i=0; i<${#t}; i++ )); do rapat+="${t:i:1} "; done
+    t=${rapat% }
+  fi
+  kiri=$(( (W - ${#t}) / 2 ))
+  t=$(printf '%*s%s%*s' "$kiri" "" "$t" $(( W - ${#t} - kiri )) "")
+  if [[ -z $N ]]; then echo "$t"; return; fi
+  for (( i=0; i<W; i++ )); do
+    n=$(( i * ${#warna[@]} / W ))
+    printf '\e[48;5;%sm\e[1;38;5;16m%s' "${warna[n]}" "${t:i:1}"
+  done
+  printf '%s\n' "$N"
 }
 bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_w, atas & bawah
-  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" atas=0
+  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa atas=0
   W=$(ui_w); garis=$(printf '─%.0s' $(seq 1 "$W"))
+  local ki ka
+  ki=$(pelangi "│" 0 $(( W + 2 ))); ka=$(pelangi "│" $(( W + 1 )) $(( W + 2 )))
   if [[ -n ${1:-} ]]; then
-    atas=1; printf '%s╭%s╮%s\n' "$D" "$garis" "$N"
-    printf '%s│%s %s%s%s %s│%s\n' "$D" "$N" "$J$B" "$(center "$1" $(( W - 2 )))" "$N" "$D" "$N"
-    [[ -n ${2:-} ]] && printf '%s│%s%s%s│%s\n' "$D" "$N" "$(center "$2" "$W")" "$D" "$N"
+    atas=1; _tutup "╭" "╮"
+    printf '%s %s%s%s %s\n' "$ki" "$J$B" "$(center "$1" $(( W - 2 )))" "$N" "$ka"
+    [[ -n ${2:-} ]] && printf '%s%s%s\n' "$ki" "$(center "$2" "$W")" "$ka"
     tunda=1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
@@ -1635,15 +1657,15 @@ bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_
     fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
     if (( ${#plain} <= W )); then
-      printf '%s│%s%s%*s%s│%s\n' "$D" "$N" "$line" $(( W - ${#plain} )) "" "$D" "$N"
+      printf '%s%s%s%s%*s%s\n' "$ki" "$TX" "${line//"$N"/"$N$TX"}" "$N" $(( W - ${#plain} )) "" "$ka"
     else   # terlalu panjang: dilipat (tanpa warna) agar garis kanan tetap lurus
       while IFS= read -r part || [[ -n $part ]]; do
-        printf '%s│%s%s%*s%s│%s\n' "$D" "$N" "$part" $(( W - ${#part} )) "" "$D" "$N"
+        printf '%s%s%s%s%*s%s\n' "$ki" "$TX" "$part" "$N" $(( W - ${#part} )) "" "$ka"
       done < <(printf '%s\n' "$plain" | fold -s -w "$W")
     fi
   done
   (( atas )) || _tutup "╭" "╮" "$label"
-  printf '%s╰%s╯%s\n' "$D" "$garis" "$N"
+  _tutup "╰" "╯"
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombol-2]  -> baris menu
   local w=${5:-19} k1=$C k2=$C
@@ -1728,54 +1750,48 @@ dashboard() {
     END{n=0; for(k in o)n++; print n}')
 
   # ---- tampilan ----
-  local wd bk bt n=0
-  if [[ ${WATCHDOG:-on} == off ]]; then wd="${Y}off${N}"; else wd="${G}on${N}"; fi
+  local bk bt n=0 mati=0
   bk=$(backup_umur)
   if [[ -z $bk ]]; then bt="${Y}belum ada${N}"
   elif (( bk == 0 )); then bt="hari ini"
   else bt="$bk hari lalu"; fi
+  # layanan diringkas; nama yang mati disebut di bagian PERHATIAN
+  for sv in ssh dropbear nginx xray sshws cron; do
+    n=$(( n + 1 )); svc_up "$sv" || mati=$(( mati + 1 ))
+  done
+  if (( mati )); then svc="${R}●${N} $(( n - mati ))/$n aktif"; else svc="${G}●${N} semua aktif"; fi
   spanduk "${BRAND:-TUNNEL MANAGER}"
-  echo " ${D}$(waktu_server)${N}"
   {
-  local db="${DB_PORTS[*]}"
   sekat "SERVER"
   baris "Domain" "${DOMAIN:--}"
   baris "IP"     "${ip:--}"
-  baris "Port"   "WS 80/443 · SSH $(ssh_port) · DB ${db// /,}"
   baris "TLS"    "$cdc"
   baris "OS"     "${os:-?}"
-  baris "Uptime" "${up:--}"
-  sekat "RESOURCE"
+  baris "Aktif"  "${up:--}"
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  load ${load1:--}"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
-  sekat "LAYANAN"
-  svc=""
-  for sv in ssh dropbear nginx xray sshws cron; do
-    if svc_up "$sv"; then svc+=" ${G}●${N} "; else svc+=" ${R}●${N} "; fi
-    svc+=$(printf '%-10s' "$sv")
-    (( ++n % 3 == 0 )) && { echo "${svc%%+( )}"; svc=""; }
-  done
-  echo " ${D}Watchdog${N} $wd  ${D}·  Backup${N} $bt"
+  baris "Layanan" "$svc"
+  baris "Backup"  "$bt"
   sekat "AKUN"
-  printf " ${D}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
-  printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
-  printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
-  local proto; proto=$(awk -F'|' 'NF{n[$1]++} END{printf "VLESS %d · VMess %d · Trojan %d", n["vless"], n["vmess"], n["trojan"]}' "$XDB" 2>/dev/null)
-  echo " ${D}${proto}${N}"
+  # angka terkunci/kuota hanya ditulis bila ada
+  local ks="" kx=""
+  (( ${s_lock:-0} )) && ks+=" · ${Y}${s_lock} kunci${N}"
+  (( ${x_lock:-0} )) && kx+=" · ${Y}${x_lock} kunci${N}"
+  (( ${x_quota:-0} )) && kx+=" · ${Y}${x_quota} kuota${N}"
+  baris "SSH"  "${s_act:-0} aktif · ${on_ssh:-0} online$ks"
+  baris "Xray" "${x_act:-0} aktif · ${on_x:-0} online$kx"
   # satu angka saja: total VPS (vnStat, sudah mencakup Xray & SSH); tanpa vnStat tampilkan Xray
   if command -v vnstat >/dev/null; then
     local sv_hari="" sv_bulan=""
     read -r sv_hari sv_bulan < <(server_trafik)
-    sekat "TRAFIK VPS"
     if [[ -n $sv_bulan ]]; then
-      echo " ${D}Hari ini${N} $(hb "$sv_hari")  ${D}·  Bulan${N} $(hb "$sv_bulan")"
+      baris "Trafik" "hari $(hb "$sv_hari") · bulan $(hb "$sv_bulan")"
     else
-      echo " ${D}Sedang mengumpulkan data${N}"
+      baris "Trafik" "${D}sedang mengumpulkan data${N}"
     fi
   else
-    sekat "TRAFIK XRAY"
-    echo " ${D}Hari ini${N} $(hb "$(traffic_get "$(today)")")  ${D}·  Kemarin${N} $(hb "$(traffic_get "$(date -d yesterday +%F)")")"
+    baris "Trafik" "Xray hari ini $(hb "$(traffic_get "$(today)")")"
   fi
   sekat
 
@@ -1787,6 +1803,7 @@ dashboard() {
   if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then
     warns+=("Backup otomatis macet (cek menu 6)")
   fi
+  [[ ${WATCHDOG:-on} == off ]] && warns+=("Watchdog mati (menu 3)")
   # akun yang sama di SSH dan Xray dengan sisa hari sama digabung jadi satu baris
   local -a urut=(); local -A jenis=()
   local e asal daftar lain=0
@@ -1819,7 +1836,7 @@ dashboard() {
     done
   fi
   } | bingkai
-  if [[ ${1:-} == menu ]]; then { sekat "MENU"; menu_block; } | bingkai; fi
+  if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
 }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
