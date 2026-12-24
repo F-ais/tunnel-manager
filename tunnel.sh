@@ -76,9 +76,8 @@ F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 if [[ -z ${NO_COLOR:-} ]]; then
   R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
   D=$'\e[38;5;247m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
-  PT=$'\e[1;38;5;231m'; TQ=$'\e[38;5;80m'; GR=$'\e[38;5;240m'; OR=$'\e[38;5;44m'   # label, isian, garis, judul bagian
 else
-  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""; PT=""; TQ=""; GR=""; OR=""
+  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""
 fi
 PILIH=" ${C}❯${N} Pilih: "
 
@@ -142,10 +141,10 @@ tg_setup() {
   local c t id
   {
   echo "Status: $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
-  echo " [1] Atur token bot & chat ID"
-  echo " [2] Kirim pesan tes"
-  echo " [3] Nonaktifkan notifikasi"
-  echo " [4] Laporan berkala (${REPORT:-off})"
+  echo " 1) Atur token bot & chat ID"
+  echo " 2) Kirim pesan tes"
+  echo " 3) Nonaktifkan notifikasi"
+  echo " 4) Laporan berkala (${REPORT:-off})"
   echo " (Buat bot via @BotFather; chat ID bisa dilihat lewat @userinfobot."
   echo "  Kirim satu pesan ke bot Anda dulu agar bot boleh membalas.)"
   } | bingkai "TELEGRAM"
@@ -532,7 +531,7 @@ is_trial()      { [[ -f $TRIALDB ]] && db_has "$TRIALDB" 1 "$1"; }
 trial_forget()  { [[ -f $TRIALDB ]] && db_rm "$TRIALDB" 1 "$1"; return 0; }
 trial_pick() {   # pilih durasi -> $TRIAL_SECS
   local c
-  echo " [1] 1 jam   [2] 3 jam   [3] 1 hari"
+  echo " 1) 1 jam   2) 3 jam   3) 1 hari"
   read -rp "Durasi trial [1]: " c
   case ${c:-1} in 1) TRIAL_SECS=3600;; 2) TRIAL_SECS=10800;; 3) TRIAL_SECS=86400;; *) err "Pilihan salah."; return 1;; esac
 }
@@ -670,7 +669,7 @@ Link:"
 }
 
 xray_add() {
-  echo " [1] VLESS   [2] VMess   [3] Trojan"
+  echo " 1) VLESS   2) VMess   3) Trojan"
   local pc p g q; read -rp "Protokol (Enter = batal): " pc; [[ -n $pc ]] || { batal; return; }
   case $pc in 1) p=vless;; 2) p=vmess;; 3) p=trojan;; *) err "Pilihan salah."; return;; esac
   ask_user || return; local u=$U
@@ -790,9 +789,9 @@ xray_extra() {   # atur kuota
   q=$(db_get "$XDB" 2 "$U" 6); used=$(db_get "$XDB" 2 "$U" 7); st=$(db_get "$XDB" 2 "$U" 5)
   q=${q:-0}; used=${used:-0}
   echo "Kuota saat ini: $(qtxt "$q" "$used")"
-  echo " [1] Atur kuota baru   [2] Tambah kuota   [3] Reset pemakaian"
-  echo " [4] Reset otomatis bulanan (tanggal: $(kv_get "$RESETDB" "$U" || true))"
-  echo " [5] Batas jumlah IP (sekarang: $(kv_get "$IPDB" "$U" || true))"
+  echo " 1) Atur kuota baru   2) Tambah kuota   3) Reset pemakaian"
+  echo " 4) Reset otomatis bulanan (tanggal: $(kv_get "$RESETDB" "$U" || true))"
+  echo " 5) Batas jumlah IP (sekarang: $(kv_get "$IPDB" "$U" || true))"
   read -rp "$PILIH" c
   case $c in
     1) read -rp "Kuota baru GB (0 = tanpa batas, Enter = batal): " g; [[ -n $g ]] || { batal; return; };;
@@ -902,7 +901,7 @@ report_setup() {
   local c r
   {
   echo "Laporan berkala: ${REPORT:-off}"
-  echo " [1] Harian (07:07)   [2] Mingguan (Senin 07:07)   [3] Matikan   [4] Kirim sekarang"
+  echo " 1) Harian (07:07)   2) Mingguan (Senin 07:07)   3) Matikan   4) Kirim sekarang"
   } | bingkai "LAPORAN BERKALA"
   read -rp "$PILIH" c
   case $c in
@@ -969,7 +968,7 @@ xray_reset() {   # UUID/password baru; link lama langsung mati
 
 xray_trial() {
   local pc p u s q tend exp
-  echo " [1] VLESS   [2] VMess   [3] Trojan"
+  echo " 1) VLESS   2) VMess   3) Trojan"
   read -rp "Protokol [1]: " pc
   case ${pc:-1} in 1) p=vless;; 2) p=vmess;; 3) p=trojan;; *) err "Pilihan salah."; return;; esac
   trial_pick || return
@@ -1597,19 +1596,19 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
-PELANGI=(24)   # warna latar judul utama
+PELANGI=(196 202 208 214 220 226 154 82 48 51 45 39 33 63 99 135 171 207)
 KOLOM=32   # posisi pemisah bila satu bagian dibagi dua kolom
-_tutup() {   # _tutup [label]  -> garis mendatar, lalu [ label ] di barisnya sendiri
-  local LC_ALL=C.UTF-8 l=${1:-} k=""
-  [[ $l == *$'\t'* ]] && { k=${l#*$'\t'}; l=${l%%$'\t'*}; }   # "KIRI<tab>KANAN": dua kolom
-  if [[ -n $k ]]; then
-    printf '%s%s┬%s%s\n' "$GR" "${garis:0:KOLOM}" "${garis:0:$(( W + 1 - KOLOM ))}" "$N"
-    printf '%s[ %s ]%*s%s│%s %s[ %s ]%s\n' "$OR$B" "$l" $(( KOLOM - ${#l} - 4 )) "" "$N$GR" "$N" "$OR$B" "$k" "$N"
-    return
+_tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah/bawah (memakai W & garis milik bingkai)
+  local l=${3:-} kanan
+  if [[ $l == *$'\t'* ]]; then   # "KIRI<tab>KANAN": dua judul, dipisah ┬
+    kanan=${l#*$'\t'}; l=${l%%$'\t'*}
+    printf '%s%s─[ %s%s%s ]%s┬─[ %s%s%s ]%s%s%s\n' "$C" "$1" "$N$B" "$l" "$N$C" "${garis:0:$(( KOLOM - ${#l} - 5 ))}" \
+      "$N$B" "$kanan" "$N$C" "${garis:0:$(( W - KOLOM - ${#kanan} - 6 ))}" "$2" "$N"
+  elif [[ -n $l ]]; then
+    printf '%s%s─[ %s%s%s ]%s%s%s\n' "$C" "$1" "$N$B" "$l" "$N$C" "${garis:0:$(( W - ${#l} - 5 ))}" "$2" "$N"
+  else
+    printf '%s%s%s%s%s\n' "$C" "$1" "$garis" "$2" "$N"
   fi
-  if (( tegak )); then printf '%s%s┴%s%s\n' "$GR" "${garis:0:KOLOM}" "${garis:0:$(( W + 1 - KOLOM ))}" "$N"
-  else printf '%s%s%s\n' "$GR" "$garis" "$N"; fi
-  [[ -z $l ]] || printf '%s[ %s ]%s\n' "$OR$B" "$l" "$N"
 }
 spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
   local LC_ALL=C.UTF-8 W t=$1 rapat="" i n kiri warna=("${PELANGI[@]}")
@@ -1624,48 +1623,53 @@ spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
   if [[ -z $N ]]; then echo "$t"; return; fi
   for (( i=0; i<W; i++ )); do
     n=$(( i * ${#warna[@]} / W ))
-    printf '\e[48;5;%sm\e[1;38;5;231m%s' "${warna[n]}" "${t:i:1}"
+    printf '\e[48;5;%sm\e[1;38;5;16m%s' "${warna[n]}" "${t:i:1}"
   done
   printf '%s\n' "$N"
 }
-bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> bagian dengan garis atas & bawah, tanpa sisi
-  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" atas=0 tegak=0
-  W=$(ui_w); garis=$(printf '─%.0s' $(seq 1 $(( W + 2 ))))
+bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_w, atas & bawah
+  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa atas=0 dua=0
+  W=$(ui_w); garis=$(printf '─%.0s' $(seq 1 "$W"))
+  local ki ka
+  ki="$C│$N"; ka=$ki
   if [[ -n ${1:-} ]]; then
-    atas=1; _tutup
-    printf ' %s%s%s\n' "$J$B" "$(center "$1" "$W")" "$N"
-    [[ -n ${2:-} ]] && printf ' %s\n' "$(center "$2" "$W")"
+    atas=1; _tutup "╭" "╮"
+    printf '%s %s%s%s %s\n' "$ki" "$J$B" "$(center "$1" $(( W - 2 )))" "$N" "$ka"
+    [[ -n ${2:-} ]] && printf '%s%s%s\n' "$ki" "$(center "$2" "$W")" "$ka"
     tunda=1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line == "$SEKAT"* ]]; then
       label=${line#"$SEKAT"}
+      [[ $label == *$'\t'* ]] && dua=1
       (( atas )) || continue
       if (( isi )) || [[ -n ${1:-} ]]; then tunda=1; fi
       continue
     fi
-    if (( ! atas )); then _tutup "$label"; [[ $label == *$'\t'* ]] && tegak=1; atas=1; label=""; fi
+    if (( ! atas )); then _tutup "╭" "╮" "$label"; atas=1; label=""; fi
     if (( tunda )); then
-      _tutup "$label"
-      tegak=0; [[ $label == *$'\t'* ]] && tegak=1
+      _tutup "├" "┤" "$label"
       tunda=0; label=""
     fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
-    if (( ${#plain} <= W + 2 )); then
-      printf '%s\n' "$line"
-    else   # terlalu panjang: dilipat (tanpa warna)
-      printf '%s\n' "$plain" | fold -s -w $(( W + 2 ))
+    if (( ${#plain} <= W )); then
+      printf '%s%s%*s%s\n' "$ki" "$line" $(( W - ${#plain} )) "" "$ka"
+    else   # terlalu panjang: dilipat (tanpa warna) agar garis kanan tetap lurus
+      while IFS= read -r part || [[ -n $part ]]; do
+        printf '%s%s%*s%s\n' "$ki" "$part" $(( W - ${#part} )) "" "$ka"
+      done < <(printf '%s\n' "$plain" | fold -s -w "$W")
     fi
   done
-  (( atas )) || _tutup "$label"
-  _tutup
+  (( atas )) || _tutup "╭" "╮" "$label"
+  if (( dua )); then printf '%s╰%s┴%s╯%s\n' "$C" "${garis:0:KOLOM}" "${garis:0:$(( W - KOLOM - 1 ))}" "$N"
+  else _tutup "╰" "╯"; fi
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombol-2]  -> baris menu
   local w=${5:-19} k1=$C k2=$C
   [[ $1 == 0 ]] && k1=$R
   [[ ${3:-} == 0 ]] && k2=$R
-  printf " %s[%s%s%s]%s %s%-*s%s" "$D" "$k1$B" "$1" "$N$D" "$N" "$PT" "$w" "$2" "$N"
-  [[ -n ${3:-} ]] && printf " %s[%s%*s%s]%s %s%s%s" "$D" "$k2$B" "${6:-1}" "$3" "$N$D" "$N" "$PT" "${4:-}" "$N"
+  printf " %s%s%s  %-*s" "$k1$B" "$1" "$N" "$w" "$2"
+  [[ -n ${3:-} ]] && printf "%s%-*s%s  %s" "$k2$B" "${6:-1}" "$3" "$N" "${4:-}"
   echo
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
@@ -1687,7 +1691,7 @@ exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluar
   echo "${out%, }"
 }
 
-baris() { local v=${2//"$N"/"$N$TQ"}; printf " %s%-6s :%s %s%s%s\n" "$PT" "$1" "$N" "$TQ" "$v" "$N"; }   # baris "label  nilai" di dasbor
+baris() { printf " %s%-8s%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
 lama_aktif() {   # "up 1 week, 2 days, 3 hours" -> "1 minggu 2 hari"
   uptime -p 2>/dev/null | sed -E 's/^up //; s/weeks?/minggu/g; s/days?/hari/g; s/hours?/jam/g; s/minutes?/menit/g' \
     | awk -F', ' '{print $1 (NF>1 ? " " $2 : "")}'
@@ -1717,7 +1721,7 @@ akun_trafik() {   # cetak kiri[] & kanan[] berdampingan; layar sempit / teks pan
     sekat "AKUN"$'\t'"TRAFIK"
     for i in 0 1; do
       p=${kiri[i]//$'\e['*([0-9;])m/}
-      printf '%s%*s%s│%s%s\n' "${kiri[i]}" $(( KOLOM - ${#p} )) "" "$GR" "$N" "${kanan[i]}"
+      printf '%s%*s%s│%s%s\n' "${kiri[i]}" $(( KOLOM - ${#p} )) "" "$C" "$N" "${kanan[i]}"
     done
   else
     sekat "AKUN"; printf '%s\n' "${kiri[@]}"
@@ -1774,25 +1778,20 @@ dashboard() {
   sekat "SERVER"
   baris "Domain" "${DOMAIN:--}"
   baris "IP"     "${ip:--}"
+  baris "TLS"    "$cdc"
   baris "OS"     "${os:-?}"
   baris "Aktif"  "${up:--}"
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  ${cores} core"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
-  if (( mati )); then sekat "LAYANAN - $mati MATI"; else sekat "LAYANAN - BAIK"; fi
-  local a b
-  for a in "ssh nginx" "dropbear xray" "sshws cron"; do
-    for b in $a; do
-      if svc_up "$b"; then printf ' %s%-8s :%s %sON %s     ' "$PT" "$b" "$N" "$G" "$N"; else printf ' %s%-8s :%s %sOFF%s     ' "$PT" "$b" "$N" "$R" "$N"; fi
-    done
-    echo
+  baris "Backup" "$bt"
+  sekat "LAYANAN"
+  local grid=""; n=0
+  for sv in ssh dropbear nginx xray sshws cron; do
+    if svc_up "$sv"; then grid+=" ${G}●${N} "; else grid+=" ${R}●${N} "; fi
+    grid+=$(printf '%-11s' "$sv")
+    (( ++n % 3 == 0 )) && { echo "${grid%%+( )}"; grid=""; }
   done
-  sekat
-  # TLS ON = sertifikat masih berlaku; Backup ON = backup otomatis aktif
-  if [[ $cd =~ ^[0-9]+$ ]] && (( cd > 0 )); then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
-  printf ' %s%-8s :%s %s  %s\n' "$PT" "TLS" "$N" "$b" "$cdc"
-  if [[ ${AUTOBACKUP:-off} == on ]]; then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
-  printf ' %s%-8s :%s %s  %s%s%s\n' "$PT" "Backup" "$N" "$b" "$TQ" "$bt" "$N"
   # angka terkunci/kuota hanya ditulis bila ada
   local ks="" kx=""
   (( ${s_lock:-0} )) && ks+=" · ${Y}${s_lock} kunci${N}"
@@ -1806,14 +1805,16 @@ dashboard() {
     local sv_hari="" sv_bulan=""
     read -r sv_hari sv_bulan < <(server_trafik)
     if [[ -n $sv_bulan ]]; then
-      kanan=("$(printf " %sHari  :%s %s" "$PT" "$N$TQ" "$(hb "$sv_hari")")" "$(printf " %sBulan :%s %s" "$PT" "$N$TQ" "$(hb "$sv_bulan")")")
+      kanan=("$(printf " %sHari ini %s  %s" "$D" "$N" "$(hb "$sv_hari")")" "$(printf " %sBulan ini%s  %s" "$D" "$N" "$(hb "$sv_bulan")")")
     else
       kanan=(" ${D}Sedang mengumpulkan${N}" " ${D}data${N}")
     fi
   else
-    kanan=("$(baris "Hari" "$(hb "$(traffic_get "$(today)")")")" "$(baris "Kmrn" "$(hb "$(traffic_get "$(date -d yesterday +%F)")")")")
+    kanan=("$(baris "Xray" "$(hb "$(traffic_get "$(today)")")")" "$(baris "Kemarin" "$(hb "$(traffic_get "$(date -d yesterday +%F)")")")")
   fi
   akun_trafik
+  } | bingkai
+  {
   # ---- peringatan (hanya tampil jika ada) ----
   if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then
     if (( cd < 0 )); then warns+=("Sertifikat TLS sudah kadaluarsa!"); else warns+=("Sertifikat TLS tinggal $cd hari"); fi
@@ -1851,12 +1852,12 @@ dashboard() {
     for w in "${warns[@]}"; do
       first=1
       while IFS= read -r t; do
-        if (( first )); then echo -e " ${R}•${N} ${TQ:+$'\e[38;5;252m'}$t${N}"; first=0; else echo "   ${TQ:+$'\e[38;5;252m'}$t${N}"; fi
+        if (( first )); then echo -e " ${R}•${N} $t"; first=0; else echo "   $t"; fi
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
   fi
-  if [[ ${1:-} == menu ]]; then sekat "MENU  v$VERSION"; menu_block; fi
-  } | bingkai
+  } | { t=$(cat); [[ -z $t ]] || bingkai <<<"$t"; }
+  if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
 }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
@@ -1938,7 +1939,7 @@ svc_restart_all() {
 }
 svc_restart_one() {
   local i s
-  for i in "${!SERVICES[@]}"; do printf " [%d] %s\n" "$((i + 1))" "${SERVICES[$i]}"; done
+  for i in "${!SERVICES[@]}"; do printf " %d) %s\n" "$((i + 1))" "${SERVICES[$i]}"; done
   read -rp "Pilih nomor (Enter = batal): " i; [[ -n $i ]] || { batal; return; }
   [[ $i =~ ^[0-9]+$ ]] && (( i >= 1 && i <= ${#SERVICES[@]} )) || { err "Pilihan salah."; return; }
   s=${SERVICES[$((i - 1))]}
@@ -2258,7 +2259,7 @@ backup_restore() {
   mapfile -t files < <(ls -1t "$BACKUP_DIR"/*.tar.gz "$BACKUP_DIR"/*.tar.gz.enc 2>/dev/null)
   if (( ${#files[@]} > 0 )); then
     echo "Backup di $BACKUP_DIR:"
-    for i in "${!files[@]}"; do printf "  [%d] %s\n" "$((i + 1))" "${files[$i]##*/}"; done
+    for i in "${!files[@]}"; do printf "  %d) %s\n" "$((i + 1))" "${files[$i]##*/}"; done
   fi
   echo "(Backup dari VPS lain: unggah dulu ke VPS ini, lalu isi path lengkapnya.)"
   read -rp "Nomor backup atau path file (Enter = batal): " i; [[ -n $i ]] || { batal; return; }
