@@ -4,13 +4,11 @@ source "$(dirname "$0")/helpers.sh"; setup
 echo "● Xray: patch, sinkron, torrent, reset"
 
 xray_patch >/dev/null 2>&1
-assert_eq "patch menambah inbound api & ssh-ws" "$(jq -r '[.inbounds[].tag]|join(",")' "$XCFG")" "vless-ws,vmess-ws,trojan-ws,api,ssh-ws"
+assert_eq "patch menambah inbound api" "$(jq -r '[.inbounds[].tag]|join(",")' "$XCFG")" "vless-ws,vmess-ws,trojan-ws,api"
 xray_patch >/dev/null 2>&1
-assert_eq "patch idempotent (inbound tidak berlipat)" "$(jq '.inbounds|length' "$XCFG")" 5
-assert_eq "urutan routing: api, ssh-ws, blok private" "$(jq -r '[.routing.rules[]|(.inboundTag[0]? // .ip[0]?)]|join(",")' "$XCFG")" "api,ssh-ws,geoip:private"
-assert_eq "semua inbound WS memercayai X-Forwarded-For (IP asli klien)" "$(jq '[.inbounds[]|select(.streamSettings.sockopt.trustedXForwardedFor==["X-Forwarded-For"])]|length' "$XCFG")" 1
+assert_eq "patch idempotent (inbound tidak berlipat)" "$(jq '.inbounds|length' "$XCFG")" 4
+assert_eq "urutan routing: api, blok private" "$(jq -r '[.routing.rules[]|(.inboundTag[0]? // .ip[0]?)]|join(",")' "$XCFG")" "api,geoip:private"
 assert_eq "ssh_port memakai cadangan 22" "$(ssh_port)" 22
-assert_eq "SSH-WS diarahkan ke port sshd" "$(jq '.inbounds[]|select(.tag=="ssh-ws").settings.port' "$XCFG")" 22
 
 # ---- sinkron klien dari database ----
 cat > "$XDB" <<L
@@ -33,7 +31,7 @@ torrent_set on >/dev/null 2>&1; torrent_set on >/dev/null 2>&1
 assert_eq "torrent: on" "$(torrent_state)" on
 assert_eq "torrent: tersimpan di conf" "$(grep '^TORRENT=' "$CONF")" "TORRENT=on"
 assert_eq "torrent: hanya satu rule (idempotent)" "$(jq '[.routing.rules[]|select(.protocol!=null)]|length' "$XCFG")" 1
-assert_eq "torrent: urutan api, ssh-ws, bittorrent, private" "$(jq -r '[.routing.rules[]|(.inboundTag[0]? // .protocol[0]? // .ip[0]?)]|join(",")' "$XCFG")" "api,ssh-ws,bittorrent,geoip:private"
+assert_eq "torrent: urutan api, bittorrent, private" "$(jq -r '[.routing.rules[]|(.inboundTag[0]? // .protocol[0]? // .ip[0]?)]|join(",")' "$XCFG")" "api,bittorrent,geoip:private"
 assert_eq "torrent: sniffing aktif di 3 inbound akun" "$(jq '[.inbounds[]|select(.sniffing.enabled==true)]|length' "$XCFG")" 3
 xray_patch >/dev/null 2>&1
 assert_eq "torrent: bertahan setelah patch ulang" "$(torrent_state)" on
