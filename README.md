@@ -210,7 +210,7 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
 
 ### Watchdog, backup otomatis, uninstall
 
-- `tunnel watchdog on|off` (atau menu Layanan > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- `tunnel watchdog on|off` (atau menu Layanan > `w`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
 - Backup otomatis: menu Backup & restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
 - `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 
