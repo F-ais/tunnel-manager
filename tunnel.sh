@@ -28,7 +28,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=3.3
+VERSION=3.5
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -71,13 +71,21 @@ DROPBEAR_DEFAULT=/etc/default/dropbear
 F2B_JAIL=/etc/fail2ban/jail.d/tunnel-dropbear.local
 F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 
-R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; C=$'\e[36m'; N=$'\e[0m'
+# Palet tampilan (256 warna). Set NO_COLOR=1 untuk mematikan semua warna.
+if [[ -z ${NO_COLOR:-} ]]; then
+  R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
+  D=$'\e[38;5;242m'; B=$'\e[1m'; N=$'\e[0m'
+else
+  R=""; G=""; Y=""; C=""; D=""; B=""; N=""
+fi
+PILIH=" ${C}❯${N} Pilih: "
 
-msg()  { echo -e "${G}[+]${N} $*"; }
-warn() { echo -e "${Y}[!]${N} $*"; }
-err()  { echo -e "${R}[x]${N} $*" >&2; }
+msg()  { echo -e " ${G}✔${N} $*"; }
+warn() { echo -e " ${Y}▲${N} $*"; }
+err()  { echo -e " ${R}✖${N} $*" >&2; }
+langkah() { echo -e "\n ${C}${B}[$1]${N} ${B}$2${N}"; }   # penanda tahap pemasangan
 log()  { echo "$(date '+%F %T') $*" >> "$LOG"; }
-pause(){ read -rp "Tekan Enter untuk kembali..." _; }
+pause(){ read -rp " ${D}Tekan Enter untuk kembali...${N}" _; }
 today(){ date +%F; }
 need_root() { [[ $EUID -eq 0 ]] || { err "Jalankan sebagai root."; exit 1; }; }
 
@@ -138,7 +146,7 @@ tg_setup() {
   echo " (Buat bot via @BotFather; chat ID bisa dilihat lewat @userinfobot."
   echo "  Kirim satu pesan ke bot Anda dulu agar bot boleh membalas.)"
   } | bingkai "TELEGRAM"
-  read -rp "Pilih: " c
+  read -rp "$PILIH" c
   case $c in
     1) read -rp "Token bot: " t; read -rp "Chat ID: " id
        [[ $t =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { err "Format token tidak valid."; return; }
@@ -200,11 +208,34 @@ ask_days() {
   read -rp "Masa aktif (hari): " D
   [[ $D =~ ^[0-9]+$ && $D -ge 1 && $D -le 3650 ]] || { err "Jumlah hari tidak valid."; return 1; }
 }
-choose() {   # choose <file> <kolom-username> <fungsi-list>
+choose() {   # choose <file> <kolom-username> <fungsi-list>  -> $U; boleh ketik nomor atau username
   [[ -s $1 ]] || { warn "Belum ada akun."; return 1; }
+  local -a nama
+  # disalin sebelum daftar tampil, agar nomor tidak bergeser bila cron menghapus akun selagi menunggu ketikan
+  mapfile -t nama < <(awk -F'|' -v c="$2" '$1!=""{print $c}' "$1")
   "$3"; echo
-  read -rp "Username: " U
+  read -rp " ${C}❯${N} Nomor/username (Enter = batal): " U
+  [[ -n $U ]] || return 1
+  # username selalu diawali huruf, jadi angka pasti berarti nomor urut
+  if [[ $U =~ ^[0-9]{1,6}$ ]]; then
+    (( 10#$U >= 1 && 10#$U <= ${#nama[@]} )) || { err "Nomor tidak ada di daftar."; return 1; }
+    U=${nama[10#$U - 1]}
+    echo " Akun dipilih: ${B}$U${N}"
+  fi
   db_has "$1" "$2" "$U" || { err "Akun tidak ditemukan."; return 1; }
+}
+sisa_hari() {   # sisa_hari <tanggal-exp>  -> teks berwarna (merah: habis, kuning: <= 3 hari)
+  local a b h
+  a=$(date -u -d "$(today)" +%s); b=$(date -u -d "$1" +%s 2>/dev/null) || { echo "-"; return; }
+  h=$(( (b - a) / 86400 ))
+  if (( h <= 0 )); then echo "${R}habis${N}"
+  elif (( h <= 3 )); then echo "${Y}$h hari lagi${N}"
+  else echo "${G}$h hari lagi${N}"; fi
+}
+status_warna() {   # status_warna <status>
+  local c=$Y
+  case $1 in active*) c=$G;; locked*) c=$R;; esac
+  echo "$c● $1$N"
 }
 new_exp() {   # new_exp <exp_lama> <hari>
   local base; base=$(today)
@@ -256,15 +287,16 @@ ssh_add() {
 }
 
 _ssh_list() {
-  printf " ${C}%-13s %-10s %-5s %s${N}\n" USERNAME KADALUARSA LIMIT STATUS
-  sekat
-  local u exp lim st any=0
+  local u exp lim st any=0 no=0
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
+    no=$(( no + 1 ))
     if is_trial "$u"; then st+="*"; any=1; fi
-    printf " %-13s %-10s %-5s %s\n" "$u" "$exp" "$lim" "$st"
+    printf " %s%3d%s  %-16s  %s\n" "$C$B" "$no" "$N" "$u" "$(status_warna "$st")"
+    echo "      $exp · $(sisa_hari "$exp")"
+    echo "      ${D}batas login: $lim${N}"
   done < "$SSHDB"
-  if (( any )); then echo " * = akun trial"; fi
+  if (( any )); then sekat; echo " * = akun trial"; fi
 }
 ssh_list() { _ssh_list "$@" | bingkai "DAFTAR AKUN SSH"; }
 
@@ -273,7 +305,7 @@ _ssh_check() {
   filter="( sport = :$(ssh_port)"
   for p in "${DB_PORTS[@]}"; do filter+=" or sport = :$p"; done
   filter+=" )"
-  printf " ${C}%-13s %-10s %s${N}\n" USERNAME SESI/LIMIT IP
+  printf " ${C}${B}%-13s %-10s %s${N}\n" USERNAME SESI/LIMIT IP
   sekat
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
@@ -612,15 +644,16 @@ xray_add() {
 
 _xray_list() {
   kunci; xray_collect; buka
-  printf " ${C}%-16s %-8s %-10s${N}\n" USERNAME PROTO STATUS
-  sekat
-  local p u s exp st q used any=0
+  local p u s exp st q used any=0 no=0
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u ]] && continue
+    no=$(( no + 1 ))
     if is_trial "$u"; then st+="*"; any=1; fi
-    printf " %-16s %-8s %-10s\n   exp %s  %s\n" "$u" "$p" "$st" "$exp" "$(qtxt "$q" "$used")"
+    printf " %s%3d%s  %-16s  %s\n" "$C$B" "$no" "$N" "$u" "$(status_warna "$st")"
+    echo "      $exp · $(sisa_hari "$exp")"
+    echo "      ${D}$p · $(qtxt "$q" "$used")${N}"
   done < "$XDB"
-  if (( any )); then echo " * = akun trial"; fi
+  if (( any )); then sekat; echo " * = akun trial"; fi
 }
 xray_list() { _xray_list "$@" | bingkai "DAFTAR AKUN XRAY"; }
 
@@ -630,7 +663,7 @@ _xray_check() {
   [[ -f $XLOG ]] || { warn "Log Xray tidak ditemukan."; return; }
   local since found=0 local_only=0 p u s exp st q used n last ips
   since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
-  printf " ${C}%-16s %-8s %-8s %s${N}\n" USERNAME PROTO KONEKSI AKTIF
+  printf " ${C}${B}%-16s %-8s %-8s %s${N}\n" USERNAME PROTO KONEKSI AKTIF
   sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u || $st != active ]] && continue
@@ -714,7 +747,7 @@ xray_extra() {   # atur kuota
   echo " 1) Atur kuota baru   2) Tambah kuota   3) Reset pemakaian"
   echo " 4) Reset otomatis bulanan (tanggal: $(kv_get "$RESETDB" "$U" || true))"
   echo " 5) Batas jumlah IP (sekarang: $(kv_get "$IPDB" "$U" || true))"
-  read -rp "Pilih: " c
+  read -rp "$PILIH" c
   case $c in
     1) read -rp "Kuota baru GB (0 = tanpa batas): " g;;
     2) read -rp "Tambah GB: " g;;
@@ -825,7 +858,7 @@ report_setup() {
   echo "Laporan berkala: ${REPORT:-off}"
   echo " 1) Harian (07:07)   2) Mingguan (Senin 07:07)   3) Matikan   4) Kirim sekarang"
   } | bingkai "LAPORAN BERKALA"
-  read -rp "Pilih: " c
+  read -rp "$PILIH" c
   case $c in
     1) r=daily;; 2) r=weekly;; 3) r=off;;
     4) report_send && msg "Terkirim."; return;;
@@ -844,12 +877,12 @@ log_menu() {
   while true; do
     clear
     {
-    printf " ${C}[1]${N} %-18s${C}[5]${N} %s\n" "Xray error"  "Proxy SSH-WS"
-    printf " ${C}[2]${N} %-18s${C}[6]${N} %s\n" "Xray access" "Fail2ban"
-    printf " ${C}[3]${N} %-18s${C}[7]${N} %s\n" "Nginx error" "Log script"
-    printf " ${C}[4]${N} %-18s${C}[0]${N} %s\n" "SSH & Dropbear" "Kembali"
+    opsi 1 "Xray error"     5 "Proxy SSH-WS"
+    opsi 2 "Xray access"    6 "Fail2ban"
+    opsi 3 "Nginx error"    7 "Log script"
+    opsi 4 "SSH & Dropbear" 0 "Kembali"
     } | bingkai "LOG (40 baris terakhir)"
-    read -rp " Pilih: " c || return
+    read -rp "$PILIH" c || return
     case $c in
       0) return;;
       [1-7]) log_show "$c"; echo; pause;;
@@ -918,7 +951,7 @@ xray_top() {
     rows+="$wk $td ${used:-0} $u"$'\n'
   done < "$XDB"
   {
-  printf " ${C}%-12s %9s %9s %9s${N}\n" AKUN HARI-INI 7-HARI TOTAL
+  printf " ${C}${B}%-12s %9s %9s %9s${N}\n" AKUN HARI-INI 7-HARI TOTAL
   while read -r wk td used u; do
     [[ -z $u ]] && continue
     printf " %-12s %9s %9s %9s\n" "${u:0:12}" "$(hb "$td")" "$(hb "$wk")" "$(hb "$used")"
@@ -1341,7 +1374,8 @@ install_all() {
   DOMAIN=${DOMAIN,,}
   valid_domain "$DOMAIN" || { err "Domain tidak valid: '$DOMAIN'"; exit 1; }
   valid_email "$EMAIL"   || { err "Email tidak valid: '$EMAIL'"; exit 1; }
-  msg "Domain: $DOMAIN  |  Email: $EMAIL"
+  echo "Domain : $DOMAIN
+Email  : $EMAIL" | sed 's/^/ /' | bingkai "TUNNEL MANAGER  v$VERSION" "Pemasangan"
 
   local myip dip out
   myip=$(curl -s4 ifconfig.me || curl -s4 api.ipify.org)
@@ -1351,7 +1385,7 @@ install_all() {
     if [[ ${ASSUME_YES:-0} != 1 ]]; then read -rp "Lanjut juga? [y/N]: " a; [[ $a == [yY] ]] || exit 1; fi
   fi
 
-  msg "Memasang paket dasar..."
+  langkah 1/5 "Memasang paket dasar"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
   apt-get install -y curl jq nginx certbot cron fail2ban python3-systemd openssl ca-certificates util-linux logrotate
@@ -1359,7 +1393,7 @@ install_all() {
   mkdir -p "$BASE" /var/www/certbot; touch "$SSHDB" "$XDB" "$LOG"
   conf_set DOMAIN "$DOMAIN"; conf_set EMAIL "$EMAIL"
 
-  msg "Memasang Xray-core..."
+  langkah 2/5 "Memasang Xray-core"
   bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install \
     || { err "Instalasi Xray gagal."; exit 1; }
   xray_fix_perms      # log & config harus bisa diakses user layanan Xray (xray / nobody)
@@ -1374,7 +1408,7 @@ install_all() {
 }
 EOF
 
-  msg "Menyiapkan Nginx & sertifikat TLS..."
+  langkah 3/5 "Menyiapkan Nginx & sertifikat TLS"
   rm -f /etc/nginx/sites-enabled/default
   write_nginx 80
   nginx -t && systemctl enable --now nginx && systemctl reload nginx
@@ -1384,7 +1418,7 @@ EOF
   printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
   chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 
-  msg "Mengatur OpenSSH & Dropbear..."
+  langkah 4/5 "Mengatur OpenSSH & Dropbear"
   mkdir -p /etc/ssh/sshd_config.d
   cat > /etc/ssh/sshd_config.d/99-tunnel.conf <<'EOF'
 PasswordAuthentication yes
@@ -1399,7 +1433,7 @@ EOF
   nginx -t || { err "Konfigurasi Nginx error."; exit 1; }
   systemctl reload nginx
 
-  msg "Menulis konfigurasi Xray..."
+  langkah 5/5 "Menulis konfigurasi Xray"
   cat > "$XCFG" <<'EOF'
 {
   "log": { "access": "/var/log/xray/access.log", "error": "/var/log/xray/error.log", "loglevel": "warning" },
@@ -1463,7 +1497,7 @@ upgrade_all() {
   xray_patch || { err "Gagal memperbarui Xray (konfigurasi lama dipertahankan)."; exit 1; }
   setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ ${TORRENT:-on} != off ]]; then
-    torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Layanan > Blok torrent)."
+    torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Layanan > Anti-torrent)."
   fi
 
   msg "Memasang Dropbear..."
@@ -1511,29 +1545,49 @@ center() {   # center <teks> <lebar>
   printf "%*s%s%*s" "$l" "" "$t" $(( w - l - ${#t} )) ""
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
-sekat() { echo "$SEKAT"; }
+sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
 bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_w, atas & bawah
-  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0
-  W=$(ui_w); garis=$(printf '═%.0s' $(seq 1 "$W"))
-  printf '%s╔%s╗%s\n' "$C" "$garis" "$N"
+  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa
+  W=$(ui_w); garis=$(printf '─%.0s' $(seq 1 "$W"))
+  printf '%s╭%s╮%s\n' "$D" "$garis" "$N"
   if [[ -n ${1:-} ]]; then
-    printf '%s║%s%s%s║%s\n' "$C" "$Y" "$(center "$1" "$W")" "$C" "$N"
-    [[ -n ${2:-} ]] && printf '%s║%s%s%s║%s\n' "$C" "$N" "$(center "$2" "$W")" "$C" "$N"
+    printf '%s│%s%s%s%s%s│%s\n' "$D" "$N" "$B$C" "$(center "$1" "$W")" "$N" "$D" "$N"
+    [[ -n ${2:-} ]] && printf '%s│%s%s%s│%s\n' "$D" "$N" "$(center "$2" "$W")" "$D" "$N"
     tunda=1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == "$SEKAT" ]]; then (( isi )) && tunda=1; continue; fi
-    if (( tunda )); then printf '%s╠%s╣%s\n' "$C" "$garis" "$N"; tunda=0; fi
+    if [[ $line == "$SEKAT"* ]]; then
+      label=${line#"$SEKAT"}
+      if (( isi )) || [[ -n ${1:-} ]]; then tunda=1; fi
+      continue
+    fi
+    if (( tunda )); then
+      if [[ -n $label ]]; then
+        sisa=$(( W - ${#label} - 3 ))
+        printf '%s├─ %s%s%s %s┤%s\n' "$D" "$N$B" "$label" "$N$D" "${garis:0:sisa}" "$N"
+      else
+        printf '%s├%s┤%s\n' "$D" "$garis" "$N"
+      fi
+      tunda=0; label=""
+    fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
     if (( ${#plain} <= W )); then
-      printf '%s║%s%s%*s%s║%s\n' "$C" "$N" "$line" $(( W - ${#plain} )) "" "$C" "$N"
+      printf '%s│%s%s%*s%s│%s\n' "$D" "$N" "$line" $(( W - ${#plain} )) "" "$D" "$N"
     else   # terlalu panjang: dilipat (tanpa warna) agar garis kanan tetap lurus
       while IFS= read -r part || [[ -n $part ]]; do
-        printf '%s║%s%s%*s%s║%s\n' "$C" "$N" "$part" $(( W - ${#part} )) "" "$C" "$N"
+        printf '%s│%s%s%*s%s│%s\n' "$D" "$N" "$part" $(( W - ${#part} )) "" "$D" "$N"
       done < <(printf '%s\n' "$plain" | fold -s -w "$W")
     fi
   done
-  printf '%s╚%s╝%s\n' "$C" "$garis" "$N"
+  printf '%s╰%s╯%s\n' "$D" "$garis" "$N"
+}
+opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1]  -> baris menu
+  local w=${5:-19} k1=$C k2=$C
+  [[ $1 == 0 ]] && k1=$R
+  [[ ${3:-} == 0 ]] && k2=$R
+  printf " %s%s%s  %-*s" "$k1$B" "$1" "$N" "$w" "$2"
+  [[ -n ${3:-} ]] && printf "%s%s%s  %s" "$k2$B" "$3" "$N" "${4:-}"
+  echo
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
   local p=${1:-0} w=${2:-10} f i col out=""
@@ -1541,7 +1595,7 @@ mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, me
   f=$(( (p * w + 50) / 100 ))
   if (( p >= 90 )); then col=$R; elif (( p >= 70 )); then col=$Y; else col=$G; fi
   out+=$col; for ((i=0; i<f; i++)); do out+="█"; done
-  out+=$'\e[90m'; for ((i=f; i<w; i++)); do out+="░"; done; out+=$N
+  out+=$D; for ((i=f; i<w; i++)); do out+="░"; done; out+=$N
   printf '%s' "$out"
 }
 exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluarsa <= 3 hari
@@ -1589,21 +1643,24 @@ dashboard() {
 
   # ---- tampilan ----
   {
-  echo " ${os:-?} • ${up:--}"
+  sekat "SISTEM"
+  echo " ${os:-?}"
+  echo " ${D}Aktif${N} ${up:--}"
   printf " %-5s %s %3d%%  load %s (%s core)\n" "CPU"  "$(mkbar "$cpu" "$BW")" "$cpu" "${load1:--}" "$cores"
   printf " %-5s %s %3d%%  %s\n" "RAM"  "$(mkbar "$ram_p" "$BW")" "$ram_p" \
          "$(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   printf " %-5s %s %3d%%  %s\n" "DISK" "$(mkbar "${disk_p:-0}" "$BW")" "${disk_p:-0}" \
          "$(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
   echo -e " TLS   $cdc"
-  sekat
+  sekat "LAYANAN"
   svc=""
+  local jeda="  "; (( W < 58 )) && jeda=" "
   for sv in ssh dropbear nginx xray cron; do
-    if svc_up "$sv"; then svc+="${G}●${N} $sv  "; else svc+="${R}●${N} $sv  "; fi
+    if svc_up "$sv"; then svc+="${G}●${N} $sv$jeda"; else svc+="${R}●${N} $sv$jeda"; fi
   done
-  echo -e " ${svc%  }"
-  sekat
-  printf " ${C}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
+  echo -e " ${svc%%+( )}"
+  sekat "AKUN"
+  printf " ${D}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
   printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
   printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
   printf " Trafik Xray  hari ini : %s\n" "$(hb "$(traffic_get "$(today)")")"
@@ -1622,15 +1679,15 @@ dashboard() {
   t=$(awk -F'|' '$5=="quota"{printf "%s, ", $2}' "$XDB" 2>/dev/null)
   [[ -n $t ]] && warns+=("Xray kuota habis: ${t%, }")
   if (( ${#warns[@]} > 0 )); then
-    echo -e " ${Y}⚠ PERHATIAN${N}"
+    sekat "⚠ PERHATIAN"
     for w in "${warns[@]}"; do
       first=1
       while IFS= read -r t; do
         if (( first )); then echo -e " ${R}•${N} $t"; first=0; else echo "   $t"; fi
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
-    sekat
   fi
+  if [[ ${1:-} == menu ]]; then sekat "MENU"; menu_block; fi
   } | bingkai "TUNNEL MANAGER  v$VERSION" "${DOMAIN:--} | ${ip:--}"
 }
 
@@ -1651,23 +1708,22 @@ EOF
 motd_set() { MOTD=$1; conf_set MOTD "$MOTD"; motd_apply; msg "Dasbor saat login: $MOTD"; }
 motd_toggle() { if [[ ${MOTD:-on} == off ]]; then motd_set on; else motd_set off; fi; }
 
-menu_block() { _menu_block | bingkai "MENU"; }
-_menu_block() {
+menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
   local tg="Telegram" md="Dasbor login"
   if [[ -n ${TG_TOKEN:-} ]]; then tg+=" (on)"; else tg+=" (off)"; fi
   if [[ ${MOTD:-on} == off ]]; then md+=" (off)"; else md+=" (on)"; fi
-  printf " ${C}[1]${N} %-14s${C}[4]${N} %s\n" "Akun SSH"  "$tg"
-  printf " ${C}[2]${N} %-14s${C}[5]${N} %s\n" "Akun Xray" "$md"
-  printf " ${C}[3]${N} %-14s${C}[6]${N} %s\n" "Layanan"   "Backup & restore"
-  printf " ${C}[7]${N} Log\n"
-  printf " ${C}[0]${N} Keluar\n"
+  opsi 1 "Akun SSH"  5 "$md" 17
+  opsi 2 "Akun Xray" 6 "Backup & restore" 17
+  opsi 3 "Layanan"   7 "Log" 17
+  opsi 4 "$tg"       0 "Keluar" 17
 }
 
 _svc_status() {
   local s
   for s in ssh dropbear nginx xray cron fail2ban; do
-    if svc_up "$s"; then printf " %-10s ${G}aktif${N}\n" "$s"; else printf " %-10s ${R}mati${N}\n" "$s"; fi
+    if svc_up "$s"; then printf " ${G}●${N} %-10s ${G}aktif${N}\n" "$s"; else printf " ${R}●${N} %-10s ${R}mati${N}\n" "$s"; fi
   done
+  sekat "SERVER"
   echo " Versi      : $VERSION"
   echo " Domain     : $DOMAIN"
   echo " Port SSH   : $(ssh_port)   Dropbear: ${DB_PORTS[*]}"
@@ -1851,14 +1907,15 @@ svc_menu() {
   while true; do
     clear
     {
-    printf " ${C}[1]${N} %-18s${C}[4]${N} %s\n" "Status layanan" "Perpanjang TLS"
-    printf " ${C}[2]${N} %-18s${C}[5]${N} %s\n" "Restart semua"  "Ganti domain"
-    printf " ${C}[3]${N} %-18s${C}[6]${N} %s\n" "Restart satu"   "Sinkron Xray"
-    printf " ${C}[7]${N} %-18s${C}[8]${N} %s\n" "Blok torrent ($(torrent_state))" "Perbaiki Xray"
-    printf " ${C}[9]${N} %-18s${C}[w]${N} %s\n" "Port Dropbear" "Watchdog (${WATCHDOG:-on})"
-    printf " ${C}[0]${N} Kembali\n"
+    opsi 1 "Status layanan" 4 "Perpanjang TLS"
+    opsi 2 "Restart semua"  5 "Ganti domain"
+    opsi 3 "Restart satu"   6 "Sinkron Xray"
+    opsi 7 "Anti-torrent ($(torrent_state))" 8 "Perbaiki Xray"
+    opsi 9 "Port Dropbear"  w "Watchdog (${WATCHDOG:-on})"
+    sekat
+    opsi 0 "Kembali"
     } | bingkai "LAYANAN"
-    read -rp " Pilih: " c || return
+    read -rp "$PILIH" c || return
     act=""
     case $c in
       1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
@@ -2163,13 +2220,14 @@ backup_menu() {
   while true; do
     clear
     {
-    printf " ${C}[1]${N} Buat backup\n"
-    printf " ${C}[2]${N} Daftar backup\n"
-    printf " ${C}[3]${N} Restore dari backup\n"
-    printf " ${C}[4]${N} Backup otomatis (${AUTOBACKUP:-off})\n"
-    printf " ${C}[0]${N} Kembali\n"
+    opsi 1 "Buat backup"
+    opsi 2 "Daftar backup"
+    opsi 3 "Restore dari backup"
+    opsi 4 "Backup otomatis (${AUTOBACKUP:-off})"
+    sekat
+    opsi 0 "Kembali"
     } | bingkai "BACKUP & RESTORE"
-    read -rp " Pilih: " c || return
+    read -rp "$PILIH" c || return
     act=""
     case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; esac
     [[ -z $act ]] && continue
@@ -2184,16 +2242,17 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
   while true; do
     clear
     {
-    printf " ${C}[1]${N} %-17s${C}[5]${N} %s\n" "Buat akun"      "Kunci akun"
-    printf " ${C}[2]${N} %-17s${C}[6]${N} %s\n" "Daftar akun"    "Buka kunci"
-    printf " ${C}[3]${N} %-17s${C}[7]${N} %s\n" "Cek user login" "Hapus akun"
-    printf " ${C}[4]${N} %-17s${C}[8]${N} %s\n" "Perpanjang"     "$l8"
-    printf " ${C}[9]${N} %-17s${C}[a]${N} %s\n" "Info akun" "Reset kredensial"
-    if [[ -n $lc ]]; then printf " ${C}[b]${N} %-17s${C}[c]${N} %s\n" "Akun trial" "$lc"
-    else printf " ${C}[b]${N} Akun trial\n"; fi
-    printf " ${C}[0]${N} Kembali\n"
+    opsi 1 "Buat akun"      5 "Kunci akun" 17
+    opsi 2 "Daftar akun"    6 "Buka kunci" 17
+    opsi 3 "Cek user login" 7 "Hapus akun" 17
+    opsi 4 "Perpanjang"     8 "$l8" 17
+    opsi 9 "Info akun"      a "Reset kredensial" 17
+    if [[ -n $lc ]]; then opsi b "Akun trial" c "$lc" 17
+    else opsi b "Akun trial"; fi
+    sekat
+    opsi 0 "Kembali"
     } | bingkai "$t"
-    read -rp " Pilih: " c || return; c=${c,,}
+    read -rp "$PILIH" c || return; c=${c,,}
     act=""
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
@@ -2210,10 +2269,9 @@ main_menu() {
   local c
   while true; do
     clear
-    dashboard
-    menu_block
+    dashboard menu
     echo
-    read -rp " Pilih: " c || exit 0
+    read -rp "$PILIH" c || exit 0
     case $c in
       1) submenu ssh  "AKUN SSH"  "Batas login" "";;
       2) submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun";;
