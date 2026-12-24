@@ -26,7 +26,7 @@
 # =====================================================================
 set -u
 
-VERSION=2.9
+VERSION=3.0
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -43,7 +43,7 @@ BACKUP_DIR=/root/tunnel-backup
 TRIALDB=$BASE/trial.db      # user|jenis|epoch_kadaluarsa (akun trial)
 USAGE=$BASE/usage.db        # tanggal:user|byte (trafik Xray per akun, simpan 14 hari)
 TRIAL_QUOTA_GB=1            # kuota akun trial Xray
-SERVICES=(ssh dropbear nginx xray cron fail2ban)
+SERVICES=(ssh dropbear nginx xray sshws cron fail2ban)
 LOG=/var/log/tunnel.log
 LOCK=/var/lock/tunnel.lock
 CRON_FILE=/etc/cron.d/tunnel
@@ -55,6 +55,8 @@ NGINX_DEFAULT_LINK=/etc/nginx/sites-enabled/default
 ROOT_KEYS=/root/.ssh/authorized_keys
 BACKUP_PASS=$BASE/backup.pass   # passphrase backup otomatis (600, tidak ikut di-backup)
 AUTOBACKUP_KEEP=7
+SSHWS_BIN=/usr/local/bin/tunnel-sshws
+SSHWS_UNIT=/etc/systemd/system/sshws.service
 DEFAULT_LIMIT=2             # batas login SSH bersamaan (0 = tanpa batas)
 ACTIVE_WINDOW=5             # menit, jendela "aktif" untuk cek login Xray
 API_PORT=10085              # Xray stats API (hanya 127.0.0.1)
@@ -400,16 +402,12 @@ cat <<'EOF'
 | .inbounds = (
     ((.inbounds // []) | map(select(.tag != "api" and .tag != "ssh-ws")))
     + [ {tag:"api", listen:"127.0.0.1", port:$ap, protocol:"dokodemo-door",
-         settings:{address:"127.0.0.1"}},
-        {tag:"ssh-ws", listen:"127.0.0.1", port:$wp, protocol:"dokodemo-door",
-         settings:{address:"127.0.0.1", port:$sp, network:"tcp"},
-         streamSettings:{network:"ws", wsSettings:{path:"/ssh-ws"}}} ] )
+         settings:{address:"127.0.0.1"}} ] )
 | .inbounds |= map(if ((.streamSettings.network // "") == "ws")
                    then .streamSettings.sockopt.trustedXForwardedFor = ["X-Forwarded-For"] else . end)
 | .routing.domainStrategy = (.routing.domainStrategy // "AsIs")
 | .routing.rules = (
-    [ {type:"field", inboundTag:["api"],    outboundTag:"api"},
-      {type:"field", inboundTag:["ssh-ws"], outboundTag:"direct"} ]
+    [ {type:"field", inboundTag:["api"],    outboundTag:"api"} ]
     + ((.routing.rules // []) | map(select(.inboundTag == null))) )
 EOF
 }
@@ -757,7 +755,7 @@ xray_top() {
 # ---------------------------------------------------------------------
 #  Watchdog
 # ---------------------------------------------------------------------
-WATCH_SERVICES=(xray nginx dropbear ssh)
+WATCH_SERVICES=(xray nginx dropbear ssh sshws)
 
 watch_up() {   # ssh: di Ubuntu baru bisa berjalan lewat ssh.socket (ssh.service "inactive" itu normal)
   svc_up "$1" && return 0
@@ -869,9 +867,95 @@ cron_job() {
 # =====================================================================
 #  INSTALL / UPGRADE
 # =====================================================================
+# ---------------------------------------------------------------------
+#  Proxy SSH WebSocket: balas "101", lalu teruskan SSH mentah (tanpa frame WebSocket),
+#  sesuai cara kerja HTTP Custom, HTTP Injector, NapsternetV, dan sejenisnya.
+# ---------------------------------------------------------------------
+sshws_text() {
+cat <<'EOF'
+#!/usr/bin/env python3
+# Proxy SSH WebSocket (Tunnel Manager). Pemakaian: tunnel-sshws PORT_DENGAR PORT_SSH
+import asyncio, sys
+
+REPLY = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+
+async def pipe(reader, writer, wait_ssh=False):
+    buf = b""
+    try:
+        while True:
+            data = await reader.read(16384)
+            if not data:
+                break
+            if wait_ssh:  # buang sisa payload sebelum banner "SSH-"
+                buf += data
+                i = buf.find(b"SSH-")
+                if i < 0:
+                    if len(buf) > 65536:
+                        break
+                    continue
+                data, buf, wait_ssh = buf[i:], b"", False
+            writer.write(data)
+            await writer.drain()
+    except (OSError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        writer.close()
+
+async def handle(reader, writer):
+    try:
+        await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 15)
+        r, w = await asyncio.open_connection("127.0.0.1", SSH_PORT)
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        writer.close()
+        return
+    writer.write(REPLY)
+    await asyncio.gather(pipe(reader, w, True), pipe(r, writer))
+
+async def main():
+    server = await asyncio.start_server(handle, "127.0.0.1", LISTEN_PORT)
+    async with server:
+        await server.serve_forever()
+
+LISTEN_PORT, SSH_PORT = int(sys.argv[1]), int(sys.argv[2])
+asyncio.run(main())
+EOF
+}
+setup_sshws() {
+  command -v python3 >/dev/null || apt-get install -y python3 || return 1
+  sshws_text > "$SSHWS_BIN"; chmod 755 "$SSHWS_BIN"
+  cat > "$SSHWS_UNIT" <<EOF
+[Unit]
+Description=Proxy SSH WebSocket (Tunnel Manager)
+After=network.target
+
+[Service]
+ExecStart=$SSHWS_BIN $SSHWS_PORT $(ssh_port)
+DynamicUser=yes
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload; systemctl enable sshws; systemctl restart sshws
+  sleep "$XRAY_WAIT"; systemctl is-active --quiet sshws
+}
+
+sshws_proxy() {   # isi blok proxy ke sshws
+  cat <<EOF
+        proxy_pass http://127.0.0.1:$SSHWS_PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade websocket;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host \$host;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+EOF
+}
+
 nginx_locations() {
   local pp name port
-  for pp in vless:10001 vmess:10002 trojan:10003 "ssh-ws:$SSHWS_PORT"; do
+  for pp in vless:10001 vmess:10002 trojan:10003; do
     name=${pp%%:*}; port=${pp##*:}
     cat <<EOF
     location /$name {
@@ -888,6 +972,17 @@ nginx_locations() {
 
 EOF
   done
+  # SSH: path /ssh-ws maupun path lain yang meminta upgrade websocket
+  cat <<EOF
+    location /ssh-ws {
+$(sshws_proxy)
+    }
+
+    location @sshws {
+$(sshws_proxy)
+    }
+
+EOF
 }
 
 has_ipv6() {   # IPv6 aktif di kernel? (sebagian VPS mematikannya; 'listen [::]' lalu membuat Nginx gagal start)
@@ -903,10 +998,27 @@ server {
 $v6_80
     server_name $DOMAIN;
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
+EOF
+  if [[ $1 == full ]]; then
+    cat >> "$NGINX_CONF" <<EOF
+    error_page 418 = @sshws;
+    location / {
+        if (\$http_upgrade ~* websocket) { return 418; }
+        return 301 https://\$host\$request_uri;
+    }
+
+    location @sshws {
+$(sshws_proxy)
+    }
+}
+EOF
+  else
+    cat >> "$NGINX_CONF" <<EOF
     location / { return 301 https://\$host\$request_uri; }
 }
 EOF
-  [[ $1 == full ]] || return 0
+    return 0
+  fi
   cat >> "$NGINX_CONF" <<EOF
 
 server {
@@ -918,7 +1030,11 @@ $v6_443
     ssl_certificate_key /etc/letsencrypt/live/$DOMAIN/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    location / { return 404; }
+    error_page 418 = @sshws;
+    location / {
+        if (\$http_upgrade ~* websocket) { return 418; }
+        return 404;
+    }
 
 $(nginx_locations)
 }
@@ -1116,6 +1232,7 @@ EOF
   xray_restart_checked || warn "Xray belum berjalan dengan konfigurasi dasar; melanjutkan..."
   xray_patch || { err "Gagal menambahkan stats API / SSH-WS ke Xray."; exit 1; }
   torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Layanan)."
+  setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Layanan > Sinkron Xray."; fi   # pemasangan ulang: akun lama dipulihkan
   systemctl enable xray
 
@@ -1142,6 +1259,7 @@ upgrade_all() {
   xray_fix_perms
   msg "Memperbarui Xray (stats API + SSH-WS)..."
   xray_patch || { err "Gagal memperbarui Xray (konfigurasi lama dipertahankan)."; exit 1; }
+  setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ ${TORRENT:-on} != off ]]; then
     torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Layanan > Blok torrent)."
   fi
@@ -1764,6 +1882,8 @@ uninstall_all() {
     [[ -n $u ]] && ssh_del_core "$u"
   done < <(cat "$SSHDB" 2>/dev/null)
 
+  systemctl disable --now sshws 2>/dev/null
+  rm -f "$SSHWS_UNIT" "$SSHWS_BIN"; systemctl daemon-reload 2>/dev/null
   systemctl disable --now xray dropbear 2>/dev/null || warn "Xray/Dropbear gagal dihentikan, cek manual."
   rm -f "$XCFG" "$XCFG.bak" "$XRAY_LOGROTATE" "$DROPBEAR_DEFAULT"
 
