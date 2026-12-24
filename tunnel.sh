@@ -20,10 +20,13 @@
 #  Menu: Akun SSH, Akun Xray, Layanan, Telegram, Dasbor login, Backup & restore
 #  Per akun: info, reset kredensial, akun trial, trafik per akun (Xray); blokir torrent (Xray)
 #    tunnel cron              dipanggil otomatis tiap 5 menit
+#    tunnel watchdog [on|off] periksa layanan & hidupkan yang mati (cron tiap menit)
+#    tunnel autobackup        backup terjadwal (diatur di menu Backup & restore)
+#    tunnel uninstall [--yes] lepas Tunnel Manager dari VPS
 # =====================================================================
 set -u
 
-VERSION=2.8
+VERSION=2.9
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -42,6 +45,16 @@ USAGE=$BASE/usage.db        # tanggal:user|byte (trafik Xray per akun, simpan 14
 TRIAL_QUOTA_GB=1            # kuota akun trial Xray
 SERVICES=(ssh dropbear nginx xray cron fail2ban)
 LOG=/var/log/tunnel.log
+LOCK=/var/lock/tunnel.lock
+CRON_FILE=/etc/cron.d/tunnel
+SSHD_DROPIN=/etc/ssh/sshd_config.d/99-tunnel.conf
+XRAY_LOGROTATE=/etc/logrotate.d/xray
+CERT_HOOK=/etc/letsencrypt/renewal-hooks/deploy/nginx.sh
+NGINX_DEFAULT=/etc/nginx/sites-available/default
+NGINX_DEFAULT_LINK=/etc/nginx/sites-enabled/default
+ROOT_KEYS=/root/.ssh/authorized_keys
+BACKUP_PASS=$BASE/backup.pass   # passphrase backup otomatis (600, tidak ikut di-backup)
+AUTOBACKUP_KEEP=7
 DEFAULT_LIMIT=2             # batas login SSH bersamaan (0 = tanpa batas)
 ACTIVE_WINDOW=5             # menit, jendela "aktif" untuk cek login Xray
 API_PORT=10085              # Xray stats API (hanya 127.0.0.1)
@@ -71,6 +84,7 @@ load_db_ports() {   # DB_PORTS dari conf (DROPBEAR_PORTS="109 143"); bila rusak,
 }
 load_conf() {
   DOMAIN=""; EMAIL=""; TG_TOKEN=""; TG_CHAT=""; MOTD=""; TORRENT=""; DROPBEAR_PORTS=""
+  WATCHDOG=""; AUTOBACKUP=""
   # shellcheck disable=SC1090
   [[ -f $CONF ]] && source "$CONF"
   load_db_ports
@@ -740,8 +754,66 @@ xray_top() {
 # =====================================================================
 #  CRON: akun kadaluarsa, kuota habis, batas login SSH, pengingat
 # =====================================================================
+# ---------------------------------------------------------------------
+#  Watchdog
+# ---------------------------------------------------------------------
+WATCH_SERVICES=(xray nginx dropbear ssh)
+
+watch_up() {   # ssh: di Ubuntu baru bisa berjalan lewat ssh.socket (ssh.service "inactive" itu normal)
+  svc_up "$1" && return 0
+  [[ $1 == ssh ]] && systemctl is-active --quiet ssh.socket 2>/dev/null
+}
+watch_enabled() {   # layanan yang sengaja di-disable tidak dihidupkan
+  systemctl is-enabled --quiet "$1" 2>/dev/null \
+    || { [[ $1 == ssh ]] && systemctl is-enabled --quiet sshd 2>/dev/null; }
+}
+watch_start() {
+  case $1 in
+    xray) xray_fix_perms; systemctl restart xray 2>/dev/null;;
+    ssh)  sshd -t 2>/dev/null && { systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null; };;
+    *)    systemctl restart "$1" 2>/dev/null;;
+  esac
+}
+watchdog_check() {
+  [[ ${WATCHDOG:-on} == off ]] && return 0
+  local s
+  for s in "${WATCH_SERVICES[@]}"; do
+    watch_enabled "$s" || continue
+    watch_up "$s" && continue
+    watch_start "$s"; sleep "$XRAY_WAIT"
+    if watch_up "$s"; then
+      log "watchdog: $s mati, berhasil dihidupkan"
+      tg_once "wd-up:$s" 1800 "Watchdog: $s sempat mati dan sudah dihidupkan kembali."
+    else
+      log "watchdog: $s mati, GAGAL dihidupkan"
+      tg_once "wd-down:$s" 3600 "Watchdog: $s MATI dan gagal dihidupkan. Cek VPS (journalctl -u $s)."
+    fi
+  done
+}
+watchdog_job() {
+  exec 9>"$LOCK"; flock -w 30 9 || exit 0   # jangan bentrok dengan menu / cron
+  load_conf
+  watchdog_check
+}
+watchdog_set() {
+  WATCHDOG=$1; conf_set WATCHDOG "$1"; msg "Watchdog: $1"
+}
+watchdog_toggle() { if [[ ${WATCHDOG:-on} == off ]]; then watchdog_set on; else watchdog_set off; fi; }
+
+write_cron() {
+  local ab h
+  ab=$(_conf_val "$CONF" AUTOBACKUP); h=$(_conf_val "$CONF" AUTOBACKUP_HOUR)
+  [[ $h =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || h=3
+  {
+    echo "*/5 * * * * root $BIN cron >/dev/null 2>&1"
+    echo "* * * * * root $BIN watchdog >/dev/null 2>&1"
+    if [[ $ab == on ]]; then echo "17 $h * * * root $BIN autobackup >/dev/null 2>&1"; fi
+  } > "$CRON_FILE"
+  chmod 644 "$CRON_FILE"
+}
+
 cron_job() {
-  exec 9>/var/lock/tunnel.lock; flock -n 9 || exit 0
+  exec 9>"$LOCK"; flock -w 60 9 || exit 0
   load_conf
   local t tm r u exp lim st p s n q used kind tend now
   t=$(today); tm=$(date -d "+1 day" +%F)
@@ -913,8 +985,7 @@ open_firewall() {
 
 finish_install() {
   install -m 755 "$(readlink -f "$0")" "$BIN"
-  echo "*/5 * * * * root $BIN cron >/dev/null 2>&1" > /etc/cron.d/tunnel
-  chmod 644 /etc/cron.d/tunnel
+  write_cron
   motd_apply
 }
 
@@ -1380,6 +1451,7 @@ svc_torrent() {
   fi
 }
 svc_sync() { xray_sync; }
+svc_watchdog() { watchdog_toggle; }
 
 port_in_use() {
   if command -v ss >/dev/null; then [[ -n $(ss -tlnH "( sport = :$1 )" 2>/dev/null) ]]
@@ -1435,15 +1507,16 @@ svc_menu() {
     printf " ${C}[2]${N} %-18s${C}[5]${N} %s\n" "Restart semua"  "Ganti domain"
     printf " ${C}[3]${N} %-18s${C}[6]${N} %s\n" "Restart satu"   "Sinkron Xray"
     printf " ${C}[7]${N} %-18s${C}[8]${N} %s\n" "Blok torrent ($(torrent_state))" "Perbaiki Xray"
-    printf " ${C}[9]${N} %-18s${C}[0]${N} %s\n\n" "Port Dropbear" "Kembali"
+    printf " ${C}[9]${N} %-18s${C}[w]${N} %s\n" "Port Dropbear" "Watchdog (${WATCHDOG:-on})"
+    printf " ${C}[0]${N} Kembali\n\n"
     read -rp " Pilih: " c || return
     act=""
     case $c in
       1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
-      4) act=cert;;   5) act=domain;;      6) act=sync;;  7) act=torrent;;  8) act=fix;;  9) act=dropbear;;  0) return;;
+      4) act=cert;;   5) act=domain;;      6) act=sync;;  7) act=torrent;;  8) act=fix;;  9) act=dropbear;;  w|W) act=watchdog;;  0) return;;
     esac
     [[ -z $act ]] && continue
-    ( flock 9; "svc_$act" ) 9>/var/lock/tunnel.lock
+    ( flock 9; "svc_$act" ) 9>"$LOCK"
     load_conf
     echo; pause
   done
@@ -1483,6 +1556,8 @@ backup_make() {   # backup_make <passphrase|""> [prefix]  -> hasil: $BK_FILE
   chmod 600 "$out"; BK_FILE=$out
   if [[ $prefix == tunnel-backup ]]; then      # simpan 10 backup terbaru
     ls -1t "$BACKUP_DIR"/tunnel-backup-* 2>/dev/null | tail -n +11 | xargs -r rm -f
+  elif [[ $prefix == auto-backup ]]; then
+    ls -1t "$BACKUP_DIR"/auto-backup-* 2>/dev/null | tail -n +$((AUTOBACKUP_KEEP + 1)) | xargs -r rm -f
   fi
   return 0
 }
@@ -1609,6 +1684,118 @@ backup_restore() {
   rm -rf "$t"
 }
 
+autobackup_run() {
+  local pw=""
+  [[ -r $BACKUP_PASS ]] && IFS= read -r pw < "$BACKUP_PASS"
+  if [[ -z $pw ]]; then evt "Backup otomatis GAGAL: passphrase belum diatur."; return 1; fi
+  if ! backup_make "$pw" auto-backup; then evt "Backup otomatis GAGAL membuat berkas."; return 1; fi
+  log "Backup otomatis: ${BK_FILE##*/}"
+  [[ -n ${TG_TOKEN:-} && -n ${TG_CHAT:-} ]] || return 0
+  if ! tg_send_file "$BK_FILE" "Backup otomatis ${DOMAIN:-$(hostname)} $(date +%F)"; then
+    evt "Backup otomatis tersimpan di VPS, tetapi gagal dikirim ke Telegram."; return 1
+  fi
+}
+autobackup_job() {
+  exec 9>"$LOCK"; flock -w 300 9 || exit 1
+  load_conf
+  autobackup_run
+}
+autobackup_off() {
+  conf_set AUTOBACKUP off; AUTOBACKUP=off; rm -f "$BACKUP_PASS"; write_cron
+}
+backup_auto() {
+  local h p1 p2 a
+  echo "Backup otomatis: ${AUTOBACKUP:-off}"
+  if [[ ${AUTOBACKUP:-off} == on ]]; then
+    read -rp "Matikan? [y/N]: " a
+    if [[ $a == [yY] ]]; then autobackup_off; msg "Backup otomatis dimatikan."; return; fi
+    read -rp "Ubah jam/passphrase? [y/N]: " a; [[ $a == [yY] ]] || return
+  fi
+  read -rp "Jam backup harian, waktu server (0-23) [3]: " h; h=${h:-3}
+  [[ $h =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || { err "Jam tidak valid."; return 1; }
+  echo "Passphrase disimpan di VPS (hanya bisa dibaca root). Catat juga di luar VPS:"
+  echo "tanpa passphrase, backup tidak bisa dibuka."
+  read -rsp "Passphrase (min. 8 karakter): " p1; echo
+  (( ${#p1} >= 8 )) || { err "Passphrase terlalu pendek."; return 1; }
+  read -rsp "Ulangi passphrase: " p2; echo
+  [[ $p1 == "$p2" ]] || { err "Passphrase tidak sama."; return 1; }
+  ( umask 077; printf '%s\n' "$p1" > "$BACKUP_PASS" ); chmod 600 "$BACKUP_PASS"
+  conf_set AUTOBACKUP on; conf_set AUTOBACKUP_HOUR "$h"; AUTOBACKUP=on; write_cron
+  msg "Aktif: tiap hari sekitar pukul $h:17, simpan $AUTOBACKUP_KEEP berkas terbaru."
+  [[ -n ${TG_TOKEN:-} ]] || warn "Telegram belum diatur: backup hanya tersimpan di VPS ini."
+  read -rp "Coba backup sekarang? [Y/n]: " a
+  if [[ $a != [nN] ]]; then autobackup_run && msg "Berhasil: ${BK_FILE##*/}"; fi
+}
+
+# =====================================================================
+#  UNINSTALL
+# =====================================================================
+uninstall_all() {
+  local yes=0 a p1="" p2="" u p
+  case ${1:-} in
+    "") ;;
+    -y|--yes) yes=1;;
+    *) err "Opsi tidak dikenal: $1"; return 1;;
+  esac
+  echo "Yang akan dilepas:"
+  echo " - SEMUA akun SSH tunnel dan akun Xray"
+  echo " - cron, dasbor login, konfigurasi Nginx/SSH/fail2ban buatan script, aturan ufw 80/443/Dropbear"
+  echo " - layanan Xray & Dropbear dihentikan; folder $BASE dan perintah tunnel dihapus"
+  echo "Yang dipertahankan: paket terpasang, Nginx, OpenSSH, fail2ban, dan folder $BACKUP_DIR."
+  if (( ! yes )); then
+    read -rp "Ketik HAPUS untuk melanjutkan: " a || return 1
+    [[ $a == HAPUS ]] || { warn "Dibatalkan."; return 1; }
+    read -rp "Simpan backup dulu? [Y/n]: " a
+  else a=y; fi
+  if [[ $a != [nN] ]]; then
+    if (( ! yes )); then
+      read -rsp "Passphrase backup (kosong = tanpa enkripsi): " p1; echo
+      if [[ -n $p1 ]]; then
+        read -rsp "Ulangi passphrase: " p2; echo
+        [[ $p1 == "$p2" ]] || { err "Passphrase tidak sama. Uninstall dibatalkan."; return 1; }
+      fi
+    fi
+    backup_make "$p1" pre-uninstall || { err "Backup gagal. Uninstall dibatalkan."; return 1; }
+    msg "Backup: $BK_FILE"
+  fi
+
+  rm -f "$CRON_FILE" "$MOTD_FILE"
+  while IFS='|' read -r u _; do
+    [[ -n $u ]] && ssh_del_core "$u"
+  done < <(cat "$SSHDB" 2>/dev/null)
+
+  systemctl disable --now xray dropbear 2>/dev/null || warn "Xray/Dropbear gagal dihentikan, cek manual."
+  rm -f "$XCFG" "$XCFG.bak" "$XRAY_LOGROTATE" "$DROPBEAR_DEFAULT"
+
+  rm -f "$NGINX_CONF" "$NGINX_CONF.bak" "$CERT_HOOK"
+  [[ -f $NGINX_DEFAULT && ! -e $NGINX_DEFAULT_LINK ]] && ln -s "$NGINX_DEFAULT" "$NGINX_DEFAULT_LINK"
+  if nginx -t >/dev/null 2>&1; then systemctl reload nginx 2>/dev/null; else warn "Cek konfigurasi Nginx: nginx -t"; fi
+
+  rm -f "$F2B_JAIL" "$F2B_FILTER"
+  systemctl reload fail2ban 2>/dev/null
+
+  # Menghapus drop-in SSH bisa mematikan login password; jangan sampai admin terkunci.
+  if [[ -s $ROOT_KEYS ]]; then
+    rm -f "$SSHD_DROPIN"
+    sshd -t 2>/dev/null && { systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null; }
+  elif [[ -f $SSHD_DROPIN ]]; then
+    warn "$SSHD_DROPIN dipertahankan: root belum punya SSH key, menghapusnya bisa mengunci Anda."
+  fi
+
+  if ufw_active; then
+    for p in 80 443 "${DB_PORTS[@]}"; do ufw delete allow "$p"/tcp >/dev/null; done
+  fi
+
+  if (( ! yes )) && [[ -n ${DOMAIN:-} ]]; then
+    read -rp "Hapus juga sertifikat TLS $DOMAIN? [y/N]: " a
+    [[ $a == [yY] ]] && certbot delete --cert-name "$DOMAIN" -n >/dev/null 2>&1
+  fi
+
+  tg_send "[${DOMAIN:-$(hostname)}] Tunnel Manager di-uninstall."
+  rm -rf "$BASE"; rm -f "$LOG" "$BIN"
+  msg "Uninstall selesai. Backup (bila dibuat) ada di $BACKUP_DIR."
+}
+
 backup_menu() {
   local c act
   while true; do
@@ -1616,12 +1803,13 @@ backup_menu() {
     printf " ${C}[1]${N} Buat backup\n"
     printf " ${C}[2]${N} Daftar backup\n"
     printf " ${C}[3]${N} Restore dari backup\n"
+    printf " ${C}[4]${N} Backup otomatis (${AUTOBACKUP:-off})\n"
     printf " ${C}[0]${N} Kembali\n\n"
     read -rp " Pilih: " c || return
     act=""
-    case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 0) return;; esac
+    case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; esac
     [[ -z $act ]] && continue
-    ( flock 9; "backup_$act" ) 9>/var/lock/tunnel.lock
+    ( flock 9; "backup_$act" ) 9>"$LOCK"
     load_conf
     echo; pause
   done
@@ -1648,7 +1836,7 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
       a) act=reset;; b) act=trial;; c) [[ -n $lc ]] && act=top;; 0) return;;
     esac
     [[ -z $act ]] && continue
-    ( flock 9; "${p}_$act" ) 9>/var/lock/tunnel.lock
+    ( flock 9; "${p}_$act" ) 9>"$LOCK"
     echo; pause
   done
 }
@@ -1678,6 +1866,17 @@ main() {
     install) shift; install_all "$@";;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
+    watchdog) need_root
+             case "${2:-}" in
+               "") watchdog_job;;
+               on|off) load_conf; watchdog_set "$2";;
+               *) echo "Pemakaian: $0 watchdog [on|off]"; exit 1;;
+             esac;;
+    autobackup) need_root; autobackup_job;;
+    uninstall) need_root; load_conf
+             [[ -f $CONF ]] || { err "Tunnel Manager belum terpasang."; exit 1; }
+             ( flock -w 60 9 || { err "Proses lain sedang berjalan, coba lagi."; exit 1; }
+               uninstall_all "${2:-}" ) 9>"$LOCK";;
     info)    need_root; load_conf; dashboard;;
     fix)     need_root; load_conf; svc_fix;;
     motd)    need_root; load_conf
@@ -1688,7 +1887,7 @@ main() {
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install [DOMAIN [EMAIL]] [--yes]|upgrade|menu|info|fix|motd|cron}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install [DOMAIN [EMAIL]] [--yes]|upgrade|menu|info|fix|motd|cron|watchdog|autobackup|uninstall}"; exit 1;;
   esac
 }
 
