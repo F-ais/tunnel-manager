@@ -1600,7 +1600,10 @@ term_w() {   # lebar terminal
   [[ $c =~ ^[0-9]+$ ]] || c=44
   echo "$c"
 }
-ui_w() { if (( $(term_w) >= 64 )); then echo 58; else echo 42; fi; }   # lebar isi: ringkas / lebar
+ui_w() {   # lebar isi: 46, atau selebar terminal bila lebih sempit
+  local t; t=$(term_w)
+  if (( t >= 46 )); then echo 46; elif (( t >= 32 )); then echo "$t"; else echo 32; fi
+}
 
 center() {   # center <teks> <lebar>
   local t=$1 w=$2 l; l=$(( (w - ${#t}) / 2 ))
@@ -1608,71 +1611,45 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
-_tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah (dipakai bingkai; memakai W & garis miliknya)
-  if [[ -n ${3:-} ]]; then
-    printf '%s%s %s%s%s %s%s%s%s\n' "$L" "$1${BK[4]}" "$C$B" "$3" "$N" "$L" "${garis:0:$(( W - ${#3} - 3 ))}" "$2" "$N"
-  else
-    printf '%s%s%s%s%s\n' "$L" "$1" "$garis" "$2" "$N"
-  fi
+_judul() {   # _judul <judul> [keterangan kanan]  -> "▌JUDUL        keterangan" (memakai W)
+  local LC_ALL=C.UTF-8 kanan=${2:-}
+  printf '%s▌%s%s%*s%s%s%s\n' "$C$B" "$1" "$N" $(( W - ${#1} - ${#kanan} - 1 > 0 ? W - ${#1} - ${#kanan} - 1 : 1 )) "" "$D" "$kanan" "$N"
 }
-judul_renggang() {   # "TUNNEL MANAGER" -> "T U N N E L   M A N A G E R" bila huruf besar & masih muat
-  local t=$1 w=$2 rapat="" i
-  if [[ $t != *[a-z]* ]] && (( ${#t} * 2 - 1 <= w )); then
-    for (( i=0; i<${#t}; i++ )); do rapat+="${t:i:1} "; done
-    t=${rapat% }
-  fi
-  printf '%s' "$t"
+_tutup() {   # _tutup [label]  -> garis pemisah, boleh berjudul (memakai garis milik bingkai)
+  printf '%s%s%s\n' "$L" "$garis" "$N"
+  [[ -z ${1:-} ]] || printf ' %s%s%s\n' "$C$B" "$1" "$N"
 }
-kepala() {   # kepala <os>  -> kotak judul di atas dasbor
-  local LC_ALL=C.UTF-8 W t
-  W=$(ui_w); t=$(judul_renggang "${BRAND:-TUNNEL MANAGER}" $(( W - 2 )))
-  {
-    echo "$C$B$(center "$t" "$W")$N"
-    center "${DOMAIN:--}" "$W"; echo
-    echo "$D$(center "$1 · v$VERSION" "$W")$N"
-  } | bingkai
-}
-bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_w, atas & bawah
-  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa atas=0
+bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> bagian selebar ui_w, dipisah garis tanpa sisi
+  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label=""
   W=$(ui_w); garis=$(printf "${BK[4]}%.0s" $(seq 1 "$W"))
-  local ki ka
-  ki="$L${BK[5]}$N"; ka=$ki
   if [[ -n ${1:-} ]]; then
-    atas=1; _tutup "${BK[0]}" "${BK[1]}"
-    printf '%s%s%s%s%s\n' "$ki" "$C$B" "$(center "$1" "$W")" "$N" "$ka"
-    [[ -n ${2:-} ]] && printf '%s%s%s\n' "$ki" "$(center "$2" "$W")" "$ka"
+    _judul "$1"
+    [[ -n ${2:-} ]] && printf ' %s\n' "$2"
     tunda=1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line == "$SEKAT"* ]]; then
       label=${line#"$SEKAT"}
-      (( atas )) || continue
-      if (( isi )) || [[ -n ${1:-} ]]; then tunda=1; fi
+      tunda=1
       continue
     fi
-    if (( ! atas )); then _tutup "${BK[0]}" "${BK[1]}" "$label"; atas=1; label=""; fi
-    if (( tunda )); then
-      _tutup "${BK[6]}" "${BK[7]}" "$label"
-      tunda=0; label=""
-    fi
+    if (( tunda )); then _tutup "$label"; tunda=0; label=""; fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
     if (( ${#plain} <= W )); then
-      printf '%s%s%s%s%*s%s\n' "$ki" "$TX" "${line//"$N"/"$N$TX"}" "$N" $(( W - ${#plain} )) "" "$ka"
-    else   # terlalu panjang: dilipat (tanpa warna) agar garis kanan tetap lurus
+      printf '%s%s%s\n' "$TX" "${line//"$N"/"$N$TX"}" "$N"
+    else   # terlalu panjang: dilipat (tanpa warna)
       while IFS= read -r part || [[ -n $part ]]; do
-        printf '%s%s%s%s%*s%s\n' "$ki" "$TX" "$part" "$N" $(( W - ${#part} )) "" "$ka"
+        printf '%s%s%s\n' "$TX" "$part" "$N"
       done < <(printf '%s\n' "$plain" | fold -s -w "$W")
     fi
   done
-  (( atas )) || _tutup "${BK[0]}" "${BK[1]}" "$label"
-  _tutup "${BK[2]}" "${BK[3]}"
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombol-2]  -> baris menu
-  local w=${5:-11} k1=$C k2=$C
+  local w=${5:-18} k1=$C k2=$C
   [[ $1 == 0 ]] && k1=$R
   [[ ${3:-} == 0 ]] && k2=$R
-  printf " %s[%s]%s %-*s" "$k1$B" "$1" "$N" "$w" "$2"
-  [[ -n ${3:-} ]] && printf " %s%-*s%s %s" "$k2$B" $(( ${6:-1} + 2 )) "[$3]" "$N" "${4:-}"
+  printf "  %s%s%s  %-*s" "$k1$B" "$1" "$N" "$w" "$2"
+  [[ -n ${3:-} ]] && printf "%s%-*s%s  %s" "$k2$B" "${6:-1}" "$3" "$N" "${4:-}"
   echo
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
@@ -1680,8 +1657,8 @@ mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, me
   (( p < 0 )) && p=0; (( p > 100 )) && p=100
   f=$(( (p * w + 50) / 100 ))
   if (( p >= 90 )); then col=$R; elif (( p >= 70 )); then col=$Y; else col=$G; fi
-  out+=$col; for ((i=0; i<f; i++)); do out+="━"; done
-  out+=$D; for ((i=f; i<w; i++)); do out+="─"; done; out+=$N
+  out+=$col; for ((i=0; i<f; i++)); do out+="▰"; done
+  out+=$D; for ((i=f; i<w; i++)); do out+="▱"; done; out+=$N
   printf '%s' "$out"
 }
 exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluarsa <= 3 hari
@@ -1695,10 +1672,6 @@ exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluar
 }
 
 baris() { printf " %s%-4s%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
-titik() {   # titik <layanan> <lebar>  -> penanda status + nama; yang mati merah bertanda silang
-  if svc_up "$1"; then printf '%s%s%s %-*s' "$G" "$TITIK" "$N" "$2" "$1"
-  else printf '%s✖%s %-*s' "$R" "$N" "$2" "$1"; fi
-}
 backup_umur() {   # umur (hari) backup terbaru, buatan manual maupun otomatis; kosong bila belum ada
   local f
   f=$(ls -1t "$BACKUP_DIR"/tunnel-backup-* "$BACKUP_DIR"/auto-backup-* 2>/dev/null | head -n 1)
@@ -1720,7 +1693,7 @@ dashboard() {
   local W BW os cores load1 cpu ram_u ram_t ram_p disk_u disk_t disk_p cd sv w t first
   local s_tot s_act s_lock x_tot x_act x_lock x_quota on_ssh on_x since
   local -a warns=()
-  W=$(ui_w); if (( W >= 58 )); then BW=24; else BW=14; fi
+  W=$(ui_w); if (( W >= 44 )); then BW=16; else BW=8; fi
 
   os=$(. /etc/os-release 2>/dev/null; n=${NAME:-Linux}; echo "${n%% GNU/Linux}${VERSION_ID:+ $VERSION_ID}")
   cores=$(nproc 2>/dev/null || echo 1)
@@ -1743,22 +1716,21 @@ dashboard() {
     END{n=0; for(k in o)n++; print n}')
 
   # ---- tampilan ----
-  local bk trafik=""
+  local bk trafik="" mati="" svc
   bk=$(backup_umur)
-  kepala "$os"
+  for sv in ssh dropbear nginx xray sshws cron; do svc_up "$sv" || mati+="${mati:+, }$sv"; done
+  if [[ -n $mati ]]; then svc="$R✖$N Mati: $mati"; else svc="$G$TITIK$N Semua layanan aktif"; fi
   {
-  sekat "SERVER"
-  baris "CPU"  "$(mkbar "$cpu" "$BW")  $(printf '%3d%%' "$cpu")"
-  baris "RAM"  "$(mkbar "$ram_p" "$BW")  $(printf '%3d%%' "$ram_p")"
-  baris "" "$D$(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')$N"
-  baris "Disk" "$(mkbar "${disk_p:-0}" "$BW")  $(printf '%3d%%' "${disk_p:-0}")"
-  baris "" "$D$(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.0f/%.0f GB", a/1048576, b/1048576}')$N"
-  echo
-  echo " $(titik ssh 5) $(titik nginx 6) $(titik xray 0)"
-  echo " $(titik sshws 5) $(titik cron 6) $(titik dropbear 0)"
-  } | bingkai
+  _judul "${BRAND:-TUNNEL MANAGER}" "v$VERSION"
+  echo " ${DOMAIN:--} · $os"
+  }
   {
-  sekat "AKUN"
+  sekat
+  baris "CPU"  "$(mkbar "$cpu" "$BW")    $(printf '%3d%%' "$cpu")"
+  baris "RAM"  "$(mkbar "$ram_p" "$BW")    $(printf '%3d%%' "$ram_p") $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%11s", sprintf("%.1f/%.1f GB", a/1024, b/1024)}')"
+  baris "Disk" "$(mkbar "${disk_p:-0}" "$BW")    $(printf '%3d%%' "${disk_p:-0}") $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%11s", sprintf("%.0f/%.0f GB", a/1048576, b/1048576)}')"
+  echo " $svc"
+  sekat
   # angka terkunci/kuota hanya ditulis bila ada
   local ks="" kx=""
   (( ${s_lock:-0} )) && ks+=" · ${Y}${s_lock} kunci${N}"
@@ -1774,51 +1746,47 @@ dashboard() {
     trafik="$C$(hb "$(traffic_get "$(today)")")$N Xray hari ini"
   fi
   printf ' %-7s %s\n' "Trafik" "$trafik"
-  } | bingkai
 
   # ---- peringatan (hanya tampil jika ada) ----
   if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then
     if (( cd < 0 )); then warns+=("Sertifikat TLS sudah kadaluarsa!"); else warns+=("Sertifikat TLS tinggal $cd hari"); fi
   fi
-  for sv in ssh dropbear nginx xray sshws cron; do svc_up "$sv" || warns+=("Layanan $sv mati"); done
-  if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then
+    if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then
     warns+=("Backup otomatis macet (cek menu 4)")
   fi
   [[ ${WATCHDOG:-on} == off ]] && warns+=("Watchdog mati (menu 3)")
   # akun yang sama di SSH dan Xray dengan sisa hari sama digabung jadi satu baris
-  local -a urut=(); local -A jenis=()
-  local e asal daftar lain=0
-  for asal in SSH Xray; do
-    if [[ $asal == SSH ]]; then daftar=$(exp_soon "$SSHDB" 1 2); else daftar=$(exp_soon "$XDB" 2 4); fi
+  # akun hampir habis digabung per sisa hari (nama yang sama di SSH & Xray cukup sekali)
+  local -A grup=() sudah=()
+  local e k u daftar
+  for daftar in "$(exp_soon "$SSHDB" 1 2)" "$(exp_soon "$XDB" 2 4)"; do
     while [[ -n $daftar ]]; do
       e=${daftar%%, *}
       if [[ $daftar == *", "* ]]; then daftar=${daftar#*, }; else daftar=""; fi
-      if [[ -z ${jenis[$e]:-} ]]; then urut+=("$e"); jenis[$e]=$asal; else jenis[$e]+=", $asal"; fi
+      [[ -n ${sudah[$e]:-} ]] && continue; sudah[$e]=1
+      u=${e%% (*}; k=${e#* (}; k=${k%)}
+      grup[$k]+="${grup[$k]:+, }$u"
     done
   done
-  n=0
-  for e in "${urut[@]}"; do
-    if (( ++n > 5 )); then lain=$(( lain + 1 )); continue; fi
-    t=${e#* (}; t=${t%)}; [[ $t == *hari ]] && t+=" lagi"
-    warns+=("${e%% (*} (${jenis[$e]}) habis $t")
+  for k in besok "2 hari" "3 hari"; do
+    [[ -n ${grup[$k]:-} ]] || continue
+    if [[ $k == besok ]]; then warns+=("Habis besok: ${grup[$k]}"); else warns+=("Habis $k lagi: ${grup[$k]}"); fi
   done
-  (( lain )) && warns+=("$lain akun lain juga hampir habis (cek Daftar akun)")
   t=$(awk -F'|' '$5=="active" && $6+0>0 {p=int($7*100/$6); if(p>=90) printf "%s (%d%%), ", $2, p}' "$XDB" 2>/dev/null)
   [[ -n $t ]] && warns+=("Xray kuota hampir habis: ${t%, }")
   t=$(awk -F'|' '$5=="quota"{printf "%s, ", $2}' "$XDB" 2>/dev/null)
   [[ -n $t ]] && warns+=("Xray kuota habis: ${t%, }")
   if (( ${#warns[@]} > 0 )); then
-    {
-    sekat "⚠ PERHATIAN"
+    echo
     for w in "${warns[@]}"; do
       first=1
       while IFS= read -r t; do
-        if (( first )); then echo -e " ${R}•${N} $t"; first=0; else echo "   $t"; fi
+        if (( first )); then echo " $Y⚠$N $t"; first=0; else echo "   $t"; fi
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
-    } | bingkai
   fi
-  if [[ ${1:-} == menu ]]; then { sekat "MENU"; menu_block; } | bingkai; fi
+  if [[ ${1:-} == menu ]]; then sekat; menu_block; fi
+  } | bingkai
 }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
