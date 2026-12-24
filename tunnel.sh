@@ -1638,8 +1638,8 @@ mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, me
   (( p < 0 )) && p=0; (( p > 100 )) && p=100
   f=$(( (p * w + 50) / 100 ))
   if (( p >= 90 )); then col=$R; elif (( p >= 70 )); then col=$Y; else col=$G; fi
-  out+=$col; for ((i=0; i<f; i++)); do out+="█"; done
-  out+=$D; for ((i=f; i<w; i++)); do out+="░"; done; out+=$N
+  out+=$col; for ((i=0; i<f; i++)); do out+="━"; done
+  out+=$D; for ((i=f; i<w; i++)); do out+="─"; done; out+=$N
   printf '%s' "$out"
 }
 exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluarsa <= 3 hari
@@ -1728,8 +1728,8 @@ dashboard() {
   printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
   printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
   echo
-  echo " ${D}Trafik Xray${N}  hari ini  $(hb "$(traffic_get "$(today)")")"
-  echo "              kemarin   $(hb "$(traffic_get "$(date -d yesterday +%F)")")"
+  baris "Trafik" "hari ini  $(hb "$(traffic_get "$(today)")")"
+  baris "Xray"   "kemarin   $(hb "$(traffic_get "$(date -d yesterday +%F)")")"
   sekat
 
   # ---- peringatan (hanya tampil jika ada) ----
@@ -1740,8 +1740,24 @@ dashboard() {
   if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then
     warns+=("Backup otomatis macet (cek menu 6)")
   fi
-  t=$(exp_soon "$SSHDB" 1 2); [[ -n $t ]] && warns+=("SSH hampir kadaluarsa: $t")
-  t=$(exp_soon "$XDB" 2 4);   [[ -n $t ]] && warns+=("Xray hampir kadaluarsa: $t")
+  # akun yang sama di SSH dan Xray dengan sisa hari sama digabung jadi satu baris
+  local -a urut=(); local -A jenis=()
+  local e asal daftar lain=0
+  for asal in SSH Xray; do
+    if [[ $asal == SSH ]]; then daftar=$(exp_soon "$SSHDB" 1 2); else daftar=$(exp_soon "$XDB" 2 4); fi
+    while [[ -n $daftar ]]; do
+      e=${daftar%%, *}
+      if [[ $daftar == *", "* ]]; then daftar=${daftar#*, }; else daftar=""; fi
+      if [[ -z ${jenis[$e]:-} ]]; then urut+=("$e"); jenis[$e]=$asal; else jenis[$e]+=", $asal"; fi
+    done
+  done
+  n=0
+  for e in "${urut[@]}"; do
+    if (( ++n > 5 )); then lain=$(( lain + 1 )); continue; fi
+    t=${e#* (}; t=${t%)}; [[ $t == *hari ]] && t+=" lagi"
+    warns+=("${e%% (*} (${jenis[$e]}) habis $t")
+  done
+  (( lain )) && warns+=("$lain akun lain juga hampir habis (cek Daftar akun)")
   t=$(awk -F'|' '$5=="active" && $6+0>0 {p=int($7*100/$6); if(p>=90) printf "%s (%d%%), ", $2, p}' "$XDB" 2>/dev/null)
   [[ -n $t ]] && warns+=("Xray kuota hampir habis: ${t%, }")
   t=$(awk -F'|' '$5=="quota"{printf "%s, ", $2}' "$XDB" 2>/dev/null)
