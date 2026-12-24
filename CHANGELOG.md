@@ -12,6 +12,41 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.5]
+
+### Diubah
+- Halaman utama: judul bergradasi; urutan Jaringan, Server (dengan jam server), Layanan, Akun, Trafik, Perhatian; menu dalam kotak terpisah.
+- Pilihan menu berupa angka semua (`a`, `b`, `c`, `w` menjadi 10, 11, 12, 10); huruf lama tetap diterima.
+- Tampilan baru: bingkai tipis membulat, judul bagian pada garis pemisah, palet 256 warna, menu dan pesan lebih rapi,
+  penanda tahap saat pemasangan.
+- Menu "Blok torrent" menjadi "Anti-torrent".
+
+### Ditambahkan
+- Judul berblok warna dengan nama usaha sendiri (menu 8 atau `tunnel nama`).
+- Trafik seluruh server (hari ini & bulan ini) lewat vnStat (tanpa vnStat: trafik Xray), dan jumlah akun Xray per protokol.
+- Halaman utama: status `sshws`, baris port, status watchdog, umur backup, dan peringatan bila backup otomatis macet.
+- Format cepat `host:port@username:password` (443 dan 80) pada info akun SSH.
+- Teks akun polos siap salin setelah akun dibuat/direset; akun trial menampilkan jam habis sebenarnya.
+- Enter membatalkan pertanyaan yang tidak punya nilai bawaan.
+- Akun bisa dipilih dengan nomor urut (username tetap bisa dipakai); Enter untuk batal.
+- Daftar akun menampilkan sisa hari dan status berwarna.
+- `NO_COLOR=1` mematikan warna.
+
+### Diperbaiki
+- Bar pemakaian memakai garis tipis agar antarbaris tidak menyatu; baris trafik disejajarkan; peringatan akun SSH dan Xray yang sama digabung.
+- Info akun SSH kini mencantumkan WebSocket non-TLS di port 80.
+- Baris status layanan di dasbor tidak lagi terlipat dan kehilangan warna pada layar sempit.
+
+## [3.4]
+
+### Diubah
+- Pemisah di dalam bingkai dibuat tipis; dasbor dan menu utama menjadi satu bingkai; menu utama dua kolom penuh.
+
+## [3.3]
+
+### Diubah
+- Menu, dasbor, daftar, dan info akun memakai bingkai seragam (atas, pemisah, bawah). Link Xray dan isi log tetap polos agar mudah disalin.
+
 ## [3.2]
 
 ### Ditambahkan
