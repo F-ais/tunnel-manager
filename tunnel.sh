@@ -1707,7 +1707,8 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
-PELANGI=(196 202 208 214 220 226 154 82 48 51 45 39 33 63 99 135 171 207)
+# Gradasi biru-cyan: lebih konsisten dan nyaman dibaca daripada pelangi penuh.
+PELANGI=(17 18 19 20 21 27 33 39 45 51 45 39 33 27 21 20 19 18)
 KOLOM=32   # posisi pemisah bila satu bagian dibagi dua kolom
 _tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah/bawah (memakai W & garis milik bingkai)
   local l=${3:-} kanan
@@ -1734,7 +1735,7 @@ spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
   if [[ -z $N ]]; then echo "$t"; return; fi
   for (( i=0; i<W; i++ )); do
     n=$(( i * ${#warna[@]} / W ))
-    printf '\e[48;5;%sm\e[1;38;5;16m%s' "${warna[n]}" "${t:i:1}"
+    printf '\e[48;5;%sm\e[1;38;5;231m%s' "${warna[n]}" "${t:i:1}"
   done
   printf '%s\n' "$N"
 }
@@ -1888,7 +1889,9 @@ dashboard() {
   [[ ${1:-} == menu ]] && (( W < 58 )) && ringkas=1
   spanduk "${BRAND:-TUNNEL MANAGER}"
   isi_atas=$(
+  echo " ${D}SERVER CONTROL CENTER · v${VERSION}${N}"
   if (( ringkas )); then
+    sekat "SERVER"
     echo " ${DOMAIN:--}"
     echo " ${ip:--} · TLS $cdc"
     echo " CPU $(persen "$cpu") · RAM $(persen "$ram_p") · Disk $(persen "${disk_p:-0}")"
@@ -1984,11 +1987,11 @@ dashboard() {
   fi
   )
   if (( ringkas )); then   # satu bingkai: ringkasan, peringatan, menu
-    { echo "$isi_atas"; [[ -z $isi_warn ]] || echo "$isi_warn"; sekat "MENU  v$VERSION"; menu_block; } | bingkai
+    { echo "$isi_atas"; [[ -z $isi_warn ]] || echo "$isi_warn"; sekat "NAVIGASI UTAMA · v$VERSION"; menu_block; } | bingkai
   else
     bingkai <<<"$isi_atas"
     [[ -z $isi_warn ]] || bingkai <<<"$isi_warn"
-    if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
+    if [[ ${1:-} == menu ]]; then { sekat "NAVIGASI UTAMA · v$VERSION"; menu_block; } | bingkai; fi
   fi
 }
 
