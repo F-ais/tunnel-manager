@@ -1603,22 +1603,10 @@ _tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah (dipakai bin
     printf '%s%s%s%s%s\n' "$D" "$1" "$garis" "$2" "$N"
   fi
 }
-spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
-  local LC_ALL=C.UTF-8 W t=$1 rapat="" i n kiri warna=(45 39 69 99 135 171 207)
+spanduk() {   # spanduk <teks>  -> bilah judul: nama di kiri, versi di kanan
+  local LC_ALL=C.UTF-8 W t=$1 v="v$VERSION"
   W=$(( $(ui_w) + 2 ))
-  # nama berhuruf besar direnggangkan bila masih muat
-  if [[ $t != *[a-z]* ]] && (( ${#t} * 2 + 1 <= W )); then
-    for (( i=0; i<${#t}; i++ )); do rapat+="${t:i:1} "; done
-    t=${rapat% }
-  fi
-  kiri=$(( (W - ${#t}) / 2 ))
-  t=$(printf '%*s%s%*s' "$kiri" "" "$t" $(( W - ${#t} - kiri )) "")
-  if [[ -z $N ]]; then echo "$t"; return; fi
-  for (( i=0; i<W; i++ )); do
-    n=$(( i * ${#warna[@]} / W ))
-    printf '\e[48;5;%sm\e[1;38;5;231m%s' "${warna[n]}" "${t:i:1}"
-  done
-  printf '%s\n' "$N"
+  printf '%s%s %s%*s%s %s\n' "$J" "$B" "$t" $(( W - ${#t} - ${#v} - 2 )) "" "$v" "$N"
 }
 waktu_server() {   # "24 Des 2026 · 10:30 WIB"
   local b=(Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des)
@@ -1747,17 +1735,17 @@ dashboard() {
   elif (( bk == 0 )); then bt="hari ini"
   else bt="$bk hari lalu"; fi
   spanduk "${BRAND:-TUNNEL MANAGER}"
+  echo " ${D}$(waktu_server)${N}"
   {
   local db="${DB_PORTS[*]}"
-  sekat "JARINGAN"
+  sekat "SERVER"
   baris "Domain" "${DOMAIN:--}"
   baris "IP"     "${ip:--}"
   baris "Port"   "WS 80/443 · SSH $(ssh_port) · DB ${db// /,}"
   baris "TLS"    "$cdc"
-  sekat "SERVER"
-  baris "OS"    "${os:-?}"
-  baris "Aktif" "${up:--}"
-  baris "Waktu" "$(waktu_server)"
+  baris "OS"     "${os:-?}"
+  baris "Uptime" "${up:--}"
+  sekat "RESOURCE"
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  load ${load1:--}"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
@@ -1765,32 +1753,29 @@ dashboard() {
   svc=""
   for sv in ssh dropbear nginx xray sshws cron; do
     if svc_up "$sv"; then svc+=" ${G}●${N} "; else svc+=" ${R}●${N} "; fi
-    svc+=$(printf '%-11s' "$sv")
+    svc+=$(printf '%-10s' "$sv")
     (( ++n % 3 == 0 )) && { echo "${svc%%+( )}"; svc=""; }
   done
-  baris "Watchdog" "$wd"
-  baris "Backup"   "$bt"
+  echo " ${D}Watchdog${N} $wd  ${D}·  Backup${N} $bt"
   sekat "AKUN"
   printf " ${D}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
   printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
   printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
   local proto; proto=$(awk -F'|' 'NF{n[$1]++} END{printf "VLESS %d · VMess %d · Trojan %d", n["vless"], n["vmess"], n["trojan"]}' "$XDB" 2>/dev/null)
-  baris "Protokol" "$proto"
+  echo " ${D}${proto}${N}"
   # satu angka saja: total VPS (vnStat, sudah mencakup Xray & SSH); tanpa vnStat tampilkan Xray
   if command -v vnstat >/dev/null; then
     local sv_hari="" sv_bulan=""
     read -r sv_hari sv_bulan < <(server_trafik)
     sekat "TRAFIK VPS"
     if [[ -n $sv_bulan ]]; then
-      baris "Hari ini" "$(hb "$sv_hari")"
-      baris "Bln ini"  "$(hb "$sv_bulan")"
+      echo " ${D}Hari ini${N} $(hb "$sv_hari")  ${D}·  Bulan${N} $(hb "$sv_bulan")"
     else
       echo " ${D}Sedang mengumpulkan data${N}"
     fi
   else
     sekat "TRAFIK XRAY"
-    baris "Hari ini" "$(hb "$(traffic_get "$(today)")")"
-    baris "Kemarin"  "$(hb "$(traffic_get "$(date -d yesterday +%F)")")"
+    echo " ${D}Hari ini${N} $(hb "$(traffic_get "$(today)")")  ${D}·  Kemarin${N} $(hb "$(traffic_get "$(date -d yesterday +%F)")")"
   fi
   sekat
 
@@ -1834,7 +1819,7 @@ dashboard() {
     done
   fi
   } | bingkai
-  if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
+  if [[ ${1:-} == menu ]]; then { sekat "MENU"; menu_block; } | bingkai; fi
 }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
