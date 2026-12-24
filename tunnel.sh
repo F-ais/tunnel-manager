@@ -1767,11 +1767,18 @@ dashboard() {
   baris "IP"     "${ip:--}"
   baris "TLS"    "$cdc"
   baris "OS"     "${os:-?}"
+  baris "Spek"   "${cores} core · RAM $(awk -v m="${ram_t:-0}" 'BEGIN{printf "%.1f GB", m/1024}') · Disk $(awk -v k="${disk_t:-0}" 'BEGIN{printf "%.0f GB", k/1048576}')"
   baris "Aktif"  "${up:--}"
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  load ${load1:--}"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
-  baris "Layanan" "$svc"
+  sekat "LAYANAN"
+  local grid=""; n=0
+  for sv in ssh dropbear nginx xray sshws cron; do
+    if svc_up "$sv"; then grid+=" ${G}●${N} "; else grid+=" ${R}●${N} "; fi
+    grid+=$(printf '%-11s' "$sv")
+    (( ++n % 3 == 0 )) && { echo "${grid%%+( )}"; grid=""; }
+  done
   baris "Backup"  "$bt"
   sekat "AKUN"
   # angka terkunci/kuota hanya ditulis bila ada
@@ -1793,8 +1800,8 @@ dashboard() {
   else
     baris "Trafik" "Xray hari ini $(hb "$(traffic_get "$(today)")")"
   fi
-  sekat
-
+  } | bingkai
+  {
   # ---- peringatan (hanya tampil jika ada) ----
   if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then
     if (( cd < 0 )); then warns+=("Sertifikat TLS sudah kadaluarsa!"); else warns+=("Sertifikat TLS tinggal $cd hari"); fi
@@ -1835,7 +1842,7 @@ dashboard() {
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
   fi
-  } | bingkai
+  } | { t=$(cat); [[ -z $t ]] || bingkai <<<"$t"; }
   if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
 }
 
