@@ -76,8 +76,9 @@ F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 if [[ -z ${NO_COLOR:-} ]]; then
   R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
   D=$'\e[38;5;247m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
+  PT=$'\e[1;38;5;231m'; TQ=$'\e[38;5;44m'; GR=$'\e[38;5;46m'; OR=$'\e[38;5;215m'   # label, isian, garis, judul bagian
 else
-  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""
+  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""; PT=""; TQ=""; GR=""; OR=""
 fi
 PILIH=" ${C}❯${N} Pilih: "
 
@@ -1598,19 +1599,17 @@ SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
 PELANGI=(196 202 208 214 220 226 154 82 48 51 45 39 33 63 99 135 171 207)
 KOLOM=32   # posisi pemisah bila satu bagian dibagi dua kolom
-_tutup() {   # _tutup [label]  -> garis mendatar selebar W+2; tegak=1 menutup garis tegak (┴)
-  local l=${1:-} k
-  if [[ $l == *$'\t'* ]]; then   # "KIRI<tab>KANAN": dua judul, dipisah ┬
-    k=${l#*$'\t'}; l=${l%%$'\t'*}
-    printf '%s──[ %s%s%s ]%s┬─[ %s%s%s ]%s%s\n' "$C" "$N$B" "$l" "$N$C" "${garis:0:$(( KOLOM - ${#l} - 6 ))}" \
-      "$N$B" "$k" "$N$C" "${garis:0:$(( W - KOLOM - ${#k} - 4 ))}" "$N"
-  elif [[ -n $l ]]; then
-    printf '%s──[ %s%s%s ]%s%s\n' "$C" "$N$B" "$l" "$N$C" "${garis:0:$(( W - ${#l} - 4 ))}" "$N"
-  elif (( tegak )); then
-    printf '%s%s┴%s%s\n' "$C" "${garis:0:KOLOM}" "${garis:0:$(( W + 1 - KOLOM ))}" "$N"
-  else
-    printf '%s%s%s\n' "$C" "$garis" "$N"
+_tutup() {   # _tutup [label]  -> garis mendatar, lalu [ label ] di barisnya sendiri
+  local LC_ALL=C.UTF-8 l=${1:-} k=""
+  [[ $l == *$'\t'* ]] && { k=${l#*$'\t'}; l=${l%%$'\t'*}; }   # "KIRI<tab>KANAN": dua kolom
+  if [[ -n $k ]]; then
+    printf '%s%s┬%s%s\n' "$GR" "${garis:0:KOLOM}" "${garis:0:$(( W + 1 - KOLOM ))}" "$N"
+    printf '%s[ %s ]%*s%s│%s %s[ %s ]%s\n' "$OR$B" "$l" $(( KOLOM - ${#l} - 4 )) "" "$N$GR" "$N" "$OR$B" "$k" "$N"
+    return
   fi
+  if (( tegak )); then printf '%s%s┴%s%s\n' "$GR" "${garis:0:KOLOM}" "${garis:0:$(( W + 1 - KOLOM ))}" "$N"
+  else printf '%s%s%s\n' "$GR" "$garis" "$N"; fi
+  [[ -z $l ]] || printf '%s[ %s ]%s\n' "$OR$B" "$l" "$N"
 }
 spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
   local LC_ALL=C.UTF-8 W t=$1 rapat="" i n kiri warna=("${PELANGI[@]}")
@@ -1665,8 +1664,8 @@ opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombo
   local w=${5:-19} k1=$C k2=$C
   [[ $1 == 0 ]] && k1=$R
   [[ ${3:-} == 0 ]] && k2=$R
-  printf " %s[%s%s%s]%s %-*s" "$D" "$k1$B" "$1" "$N$D" "$N" "$w" "$2"
-  [[ -n ${3:-} ]] && printf " %s[%s%*s%s]%s %s" "$D" "$k2$B" "${6:-1}" "$3" "$N$D" "$N" "${4:-}"
+  printf " %s[%s%s%s]%s %s%-*s%s" "$D" "$k1$B" "$1" "$N$D" "$N" "$PT" "$w" "$2" "$N"
+  [[ -n ${3:-} ]] && printf " %s[%s%*s%s]%s %s%s%s" "$D" "$k2$B" "${6:-1}" "$3" "$N$D" "$N" "$PT" "${4:-}" "$N"
   echo
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
@@ -1688,7 +1687,7 @@ exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluar
   echo "${out%, }"
 }
 
-baris() { printf " %s%-6s :%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
+baris() { local v=${2//"$N"/"$N$TQ"}; printf " %s%-6s :%s %s%s%s\n" "$PT" "$1" "$N" "$TQ" "$v" "$N"; }   # baris "label  nilai" di dasbor
 lama_aktif() {   # "up 1 week, 2 days, 3 hours" -> "1 minggu 2 hari"
   uptime -p 2>/dev/null | sed -E 's/^up //; s/weeks?/minggu/g; s/days?/hari/g; s/hours?/jam/g; s/minutes?/menit/g' \
     | awk -F', ' '{print $1 (NF>1 ? " " $2 : "")}'
@@ -1718,7 +1717,7 @@ akun_trafik() {   # cetak kiri[] & kanan[] berdampingan; layar sempit / teks pan
     sekat "AKUN"$'\t'"TRAFIK"
     for i in 0 1; do
       p=${kiri[i]//$'\e['*([0-9;])m/}
-      printf '%s%*s%s│%s%s\n' "${kiri[i]}" $(( KOLOM - ${#p} )) "" "$C" "$N" "${kanan[i]}"
+      printf '%s%*s%s│%s%s\n' "${kiri[i]}" $(( KOLOM - ${#p} )) "" "$GR" "$N" "${kanan[i]}"
     done
   else
     sekat "AKUN"; printf '%s\n' "${kiri[@]}"
@@ -1780,20 +1779,20 @@ dashboard() {
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  ${cores} core"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
-  sekat "LAYANAN"
+  if (( mati )); then sekat "LAYANAN - $mati MATI"; else sekat "LAYANAN - BAIK"; fi
   local a b
   for a in "ssh nginx" "dropbear xray" "sshws cron"; do
     for b in $a; do
-      if svc_up "$b"; then printf ' %-8s : %sON %s     ' "$b" "$G" "$N"; else printf ' %-8s : %sOFF%s     ' "$b" "$R" "$N"; fi
+      if svc_up "$b"; then printf ' %s%-8s :%s %sON %s     ' "$PT" "$b" "$N" "$TQ" "$N"; else printf ' %s%-8s :%s %sOFF%s     ' "$PT" "$b" "$N" "$R" "$N"; fi
     done
     echo
   done
   sekat
   # TLS ON = sertifikat masih berlaku; Backup ON = backup otomatis aktif
-  if [[ $cd =~ ^[0-9]+$ ]] && (( cd > 0 )); then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
-  printf ' %-8s : %s  %s\n' "TLS" "$b" "$cdc"
-  if [[ ${AUTOBACKUP:-off} == on ]]; then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
-  printf ' %-8s : %s  %s\n' "Backup" "$b" "$bt"
+  if [[ $cd =~ ^[0-9]+$ ]] && (( cd > 0 )); then b="${TQ}ON ${N}"; else b="${R}OFF${N}"; fi
+  printf ' %s%-8s :%s %s  %s\n' "$PT" "TLS" "$N" "$b" "$cdc"
+  if [[ ${AUTOBACKUP:-off} == on ]]; then b="${TQ}ON ${N}"; else b="${R}OFF${N}"; fi
+  printf ' %s%-8s :%s %s  %s%s%s\n' "$PT" "Backup" "$N" "$b" "$TQ" "$bt" "$N"
   # angka terkunci/kuota hanya ditulis bila ada
   local ks="" kx=""
   (( ${s_lock:-0} )) && ks+=" · ${Y}${s_lock} kunci${N}"
@@ -1807,7 +1806,7 @@ dashboard() {
     local sv_hari="" sv_bulan=""
     read -r sv_hari sv_bulan < <(server_trafik)
     if [[ -n $sv_bulan ]]; then
-      kanan=("$(printf " %sHari  :%s %s" "$D" "$N" "$(hb "$sv_hari")")" "$(printf " %sBulan :%s %s" "$D" "$N" "$(hb "$sv_bulan")")")
+      kanan=("$(printf " %sHari  :%s %s" "$PT" "$N$TQ" "$(hb "$sv_hari")")" "$(printf " %sBulan :%s %s" "$PT" "$N$TQ" "$(hb "$sv_bulan")")")
     else
       kanan=(" ${D}Sedang mengumpulkan${N}" " ${D}data${N}")
     fi
