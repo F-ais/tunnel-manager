@@ -76,7 +76,7 @@ F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 if [[ -z ${NO_COLOR:-} ]]; then
   R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
   D=$'\e[38;5;247m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
-  PT=$'\e[1;38;5;231m'; TQ=$'\e[38;5;44m'; GR=$'\e[38;5;46m'; OR=$'\e[38;5;215m'   # label, isian, garis, judul bagian
+  PT=$'\e[1;38;5;231m'; TQ=$'\e[38;5;80m'; GR=$'\e[38;5;240m'; OR=$'\e[38;5;44m'   # label, isian, garis, judul bagian
 else
   R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""; PT=""; TQ=""; GR=""; OR=""
 fi
@@ -1597,7 +1597,7 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
-PELANGI=(196 202 208 214 220 226 154 82 48 51 45 39 33 63 99 135 171 207)
+PELANGI=(24)   # warna latar judul utama
 KOLOM=32   # posisi pemisah bila satu bagian dibagi dua kolom
 _tutup() {   # _tutup [label]  -> garis mendatar, lalu [ label ] di barisnya sendiri
   local LC_ALL=C.UTF-8 l=${1:-} k=""
@@ -1624,7 +1624,7 @@ spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
   if [[ -z $N ]]; then echo "$t"; return; fi
   for (( i=0; i<W; i++ )); do
     n=$(( i * ${#warna[@]} / W ))
-    printf '\e[48;5;%sm\e[1;38;5;16m%s' "${warna[n]}" "${t:i:1}"
+    printf '\e[48;5;%sm\e[1;38;5;231m%s' "${warna[n]}" "${t:i:1}"
   done
   printf '%s\n' "$N"
 }
@@ -1783,15 +1783,15 @@ dashboard() {
   local a b
   for a in "ssh nginx" "dropbear xray" "sshws cron"; do
     for b in $a; do
-      if svc_up "$b"; then printf ' %s%-8s :%s %sON %s     ' "$PT" "$b" "$N" "$TQ" "$N"; else printf ' %s%-8s :%s %sOFF%s     ' "$PT" "$b" "$N" "$R" "$N"; fi
+      if svc_up "$b"; then printf ' %s%-8s :%s %sON %s     ' "$PT" "$b" "$N" "$G" "$N"; else printf ' %s%-8s :%s %sOFF%s     ' "$PT" "$b" "$N" "$R" "$N"; fi
     done
     echo
   done
   sekat
   # TLS ON = sertifikat masih berlaku; Backup ON = backup otomatis aktif
-  if [[ $cd =~ ^[0-9]+$ ]] && (( cd > 0 )); then b="${TQ}ON ${N}"; else b="${R}OFF${N}"; fi
+  if [[ $cd =~ ^[0-9]+$ ]] && (( cd > 0 )); then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
   printf ' %s%-8s :%s %s  %s\n' "$PT" "TLS" "$N" "$b" "$cdc"
-  if [[ ${AUTOBACKUP:-off} == on ]]; then b="${TQ}ON ${N}"; else b="${R}OFF${N}"; fi
+  if [[ ${AUTOBACKUP:-off} == on ]]; then b="${G}ON ${N}"; else b="${R}OFF${N}"; fi
   printf ' %s%-8s :%s %s  %s%s%s\n' "$PT" "Backup" "$N" "$b" "$TQ" "$bt" "$N"
   # angka terkunci/kuota hanya ditulis bila ada
   local ks="" kx=""
@@ -1851,7 +1851,7 @@ dashboard() {
     for w in "${warns[@]}"; do
       first=1
       while IFS= read -r t; do
-        if (( first )); then echo -e " ${R}•${N} $t"; first=0; else echo "   $t"; fi
+        if (( first )); then echo -e " ${R}•${N} ${TQ:+$'\e[38;5;252m'}$t${N}"; first=0; else echo "   ${TQ:+$'\e[38;5;252m'}$t${N}"; fi
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
   fi
