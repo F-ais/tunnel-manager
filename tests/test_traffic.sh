@@ -35,13 +35,13 @@ traffic_add 1000
 assert_eq "traffic.db dipangkas 14 baris" "$(grep -c . "$TRAFFIC")" 14
 
 # ---- tampilan trafik per akun ----
-out=$(printf 'siti\n' | xray_top 2>&1 | strip)
+out=$(printf 'siti\n' | xray_top 2>&1 | strip | sed 's/^ //')
 assert_contains "top: header kolom" "$out" "HARI-INI"
 first=$(grep -E "^(siti|rudi|dewi) " <<<"$out" | head -1 | awk '{print $1}')
 last=$(grep -E "^(siti|rudi|dewi) " <<<"$out" | tail -1 | awk '{print $1}')
 assert_eq "top: terurut, terbesar di atas" "$first" siti
 assert_eq "top: terkecil di bawah" "$last" dewi
-assert_eq "top: riwayat 7 hari tampil (7 baris bar)" "$(grep -c '█\|░' <<<"$out")" 7
-out=$(printf 'tidak_ada\n' | xray_top 2>&1 | strip)
+assert_eq "top: riwayat 7 hari tampil (7 baris bar)" "$(grep -cE '^[0-9]{2}-[0-9]{2} (━|─)' <<<"$out")" 7
+out=$(printf 'tidak_ada\n' | xray_top 2>&1 | strip | sed 's/^ //')
 assert_contains "top: akun tak dikenal ditolak" "$out" "tidak ditemukan"
 finish
