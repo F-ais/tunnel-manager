@@ -12,6 +12,28 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.0]
+
+### Diubah
+- SSH WebSocket kini memakai proxy `sshws` (balasan 101 lalu SSH mentah), cocok untuk HTTP Custom dan sejenisnya.
+  Berlaku di port 80 dan 443, path bebas. Klien WebSocket berframe (websocat, wstunnel) tidak lagi didukung di jalur ini.
+
+## [2.9]
+
+### Ditambahkan
+- **Watchdog**: tiap menit memeriksa Xray, Nginx, Dropbear, dan OpenSSH, menghidupkan yang mati, dan memberi tahu lewat
+  Telegram. Matikan dengan `tunnel watchdog off` (misalnya saat sengaja menghentikan layanan).
+- **Backup otomatis** harian terenkripsi (menu Backup & restore), menyimpan 7 berkas terbaru, dikirim ke Telegram bila diatur.
+- **`tunnel uninstall`**: melepas akun, cron, konfigurasi, dan aturan ufw buatan script, dengan konfirmasi dan backup.
+
+## [2.8]
+
+### Ditambahkan
+- **Install non-interaktif**: `bash tunnel.sh install DOMAIN EMAIL [--yes]`, juga lewat `--domain`/`--email` atau variabel
+  `TUNNEL_DOMAIN`/`TUNNEL_EMAIL`. Format domain dan email divalidasi sebelum pemasangan; `--yes` melewati pertanyaan
+  konfirmasi saat DNS belum cocok. Tanpa argumen, perilaku lama (bertanya satu per satu) tetap sama.
+- `tests/test_install.sh`: uji parsing argumen dan validasi domain/email.
+
 ## [2.7]
 
 ### Ditambahkan

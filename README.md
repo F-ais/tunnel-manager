@@ -41,7 +41,7 @@ Layanan yang dipasang:
 |---|---|
 | OpenSSH | port sshd (default 22) |
 | Dropbear | 109, 143 |
-| SSH over WebSocket + TLS | 443, path `/ssh-ws` |
+| SSH over WebSocket | 443 (TLS) atau 80, path bebas |
 | Xray VLESS WS + TLS | 443, path `/vless` |
 | Xray VMess WS + TLS | 443, path `/vmess` |
 | Xray Trojan WS + TLS | 443, path `/trojan` |
@@ -71,6 +71,25 @@ Setelah selesai, buka menu dengan perintah:
 ```bash
 tunnel
 ```
+
+### Install tanpa pertanyaan (non-interaktif)
+
+Domain dan email bisa langsung ditulis di perintah, tanpa ditanya satu per satu:
+
+```bash
+bash tunnel.sh install domainanda.com emailanda@contoh.com
+```
+
+Bentuk lain yang setara:
+
+```bash
+bash tunnel.sh install --domain domainanda.com --email emailanda@contoh.com
+TUNNEL_DOMAIN=domainanda.com TUNNEL_EMAIL=emailanda@contoh.com bash tunnel.sh install
+```
+
+Tambahkan `--yes` (atau `-y`) untuk tetap melanjutkan walau DNS domain belum mengarah ke IP VPS; tanpa opsi ini script
+akan bertanya dulu. Domain dan email divalidasi formatnya sebelum pemasangan dimulai. **Jangan menulis domain atau
+email pribadi di dalam `tunnel.sh` di repositori publik**; cukup tulis di perintah seperti di atas.
 
 ### Upgrade dari versi 1
 
@@ -123,10 +142,8 @@ serta pengingat satu hari sebelum akun kadaluarsa.
 - **Xray**: salin link `vless://`, `vmess://`, atau `trojan://` yang ditampilkan saat akun
   dibuat ke aplikasi klien (v2rayNG, Nekoray, v2rayN, dan sejenisnya).
 - **SSH biasa**: `ssh user@DOMAIN -p 22` (atau port Dropbear 109 / 143).
-- **SSH over WebSocket dari PC**:
-  ```bash
-  ssh -o ProxyCommand="websocat --binary wss://DOMAIN/ssh-ws" user@DOMAIN
-  ```
+- **SSH over WebSocket** (HTTP Custom dan sejenisnya): host `DOMAIN`, port 443 (SSL, SNI `DOMAIN`) atau 80, payload:
+  `GET / HTTP/1.1[crlf]Host: DOMAIN[crlf]Upgrade: websocket[crlf][crlf]`
 
 ### Info akun
 
@@ -190,6 +207,12 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
   database. Sebelum menimpa, script otomatis membuat cadangan kondisi saat ini (`pre-restore-*`).
 - Restore **tidak menimpa domain** VPS tujuan, dan akun SSH yang namanya bentrok dengan user sistem
   non-tunnel akan dilewati. Sertifikat TLS tidak ikut dibackup; sertifikat baru dibuat saat `install`.
+
+### Watchdog, backup otomatis, uninstall
+
+- `tunnel watchdog on|off` (atau menu Layanan > `w`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- Backup otomatis: menu Backup & restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
+- `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 
 ## Cara kerja singkat
 
