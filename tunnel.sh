@@ -15,6 +15,7 @@
 #    bash tunnel.sh upgrade   naikkan instalasi v1 ke v2 (akun tetap aman)
 #    tunnel                   buka menu
 #    tunnel info              tampilkan dasbor ringkasan saja
+#    tunnel nama "NAMA"       ganti judul dengan nama usaha (kosong = bawaan)
 #    tunnel fix               periksa & perbaiki Xray yang mati
 #    tunnel motd on|off       dasbor otomatis saat login root (default: on)
 #  Menu: Akun SSH, Akun Xray, Layanan, Telegram, Dasbor login, Backup & restore
@@ -74,9 +75,9 @@ F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
 # Palet tampilan (256 warna). Set NO_COLOR=1 untuk mematikan semua warna.
 if [[ -z ${NO_COLOR:-} ]]; then
   R=$'\e[38;5;203m'; G=$'\e[38;5;78m'; Y=$'\e[38;5;221m'; C=$'\e[38;5;45m'
-  D=$'\e[38;5;242m'; B=$'\e[1m'; N=$'\e[0m'
+  D=$'\e[38;5;242m'; B=$'\e[1m'; N=$'\e[0m'; J=$'\e[48;5;24m\e[38;5;231m'   # J = blok judul
 else
-  R=""; G=""; Y=""; C=""; D=""; B=""; N=""
+  R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""
 fi
 PILIH=" ${C}❯${N} Pilih: "
 
@@ -100,7 +101,7 @@ load_db_ports() {   # DB_PORTS dari conf (DROPBEAR_PORTS="109 143"); bila rusak,
 }
 load_conf() {
   DOMAIN=""; EMAIL=""; TG_TOKEN=""; TG_CHAT=""; MOTD=""; TORRENT=""; DROPBEAR_PORTS=""
-  WATCHDOG=""; AUTOBACKUP=""; REPORT=""
+  WATCHDOG=""; AUTOBACKUP=""; REPORT=""; BRAND=""
   # shellcheck disable=SC1090
   [[ -f $CONF ]] && source "$CONF"
   load_db_ports
@@ -282,7 +283,7 @@ ssh_info() {  # user pass exp limit
   local maks=$4 ports="${DB_PORTS[*]}"
   [[ $maks == 0 ]] && maks="tanpa batas"
   kirim_mulai
-  echo "AKUN SSH
+  echo "AKUN SSH${BRAND:+ - $BRAND}
 Host: $host
 Port OpenSSH: $(ssh_port)
 Port Dropbear: ${ports// /, }
@@ -658,7 +659,7 @@ xray_show() {   # user
   local kuota="tanpa batas"
   (( ${q:-0} > 0 )) && kuota=$(hb "$q")
   kirim_mulai
-  echo "AKUN ${p^^}
+  echo "AKUN ${p^^}${BRAND:+ - $BRAND}
 Username: $1
 Berlaku s/d: $(masa_berlaku "$1" "$exp")
 Kuota: $kuota
@@ -1511,6 +1512,7 @@ EOF
   xray_fix_perms; systemctl enable xray
   xray_restart_checked || warn "Xray belum berjalan dengan konfigurasi dasar; melanjutkan..."
   xray_patch || { err "Gagal menambahkan stats API / SSH-WS ke Xray."; exit 1; }
+  pasang_vnstat
   torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Layanan)."
   setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Layanan > Sinkron Xray."; fi   # pemasangan ulang: akun lama dipulihkan
@@ -1544,6 +1546,7 @@ upgrade_all() {
     torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Layanan > Anti-torrent)."
   fi
 
+  pasang_vnstat
   msg "Memasang Dropbear..."
   setup_dropbear && fail2ban_dropbear || warn "Dropbear gagal dipasang (dilewati)."
   open_firewall
@@ -1590,28 +1593,53 @@ center() {   # center <teks> <lebar>
 }
 SEKAT=$'\x1e'   # baris penanda garis pemisah di dalam bingkai
 sekat() { echo "$SEKAT${1:-}"; }   # sekat [LABEL] -> garis pemisah, boleh berjudul
+_tutup() {   # _tutup <kiri> <kanan> [label]  -> garis atas/pemisah (dipakai bingkai; memakai W & garis miliknya)
+  if [[ -n ${3:-} ]]; then
+    printf '%s%s─ %s%s%s %s%s%s\n' "$D" "$1" "$N$B$C" "$3" "$N$D" "${garis:0:$(( W - ${#3} - 3 ))}" "$2" "$N"
+  else
+    printf '%s%s%s%s%s\n' "$D" "$1" "$garis" "$2" "$N"
+  fi
+}
+spanduk() {   # spanduk <teks>  -> judul bergradasi (256 warna) selebar bingkai
+  local LC_ALL=C.UTF-8 W t=$1 rapat="" i n kiri warna=(45 39 69 99 135 171 207)
+  W=$(( $(ui_w) + 2 ))
+  # nama berhuruf besar direnggangkan bila masih muat
+  if [[ $t != *[a-z]* ]] && (( ${#t} * 2 + 1 <= W )); then
+    for (( i=0; i<${#t}; i++ )); do rapat+="${t:i:1} "; done
+    t=${rapat% }
+  fi
+  kiri=$(( (W - ${#t}) / 2 ))
+  t=$(printf '%*s%s%*s' "$kiri" "" "$t" $(( W - ${#t} - kiri )) "")
+  if [[ -z $N ]]; then echo "$t"; return; fi
+  for (( i=0; i<W; i++ )); do
+    n=$(( i * ${#warna[@]} / W ))
+    printf '\e[48;5;%sm\e[1;38;5;231m%s' "${warna[n]}" "${t:i:1}"
+  done
+  printf '%s\n' "$N"
+}
+waktu_server() {   # "24 Des 2026 · 10:30 WIB"
+  local b=(Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des)
+  echo "$(date +%-d) ${b[$(date +%-m) - 1]} $(date '+%Y · %H:%M %Z')"
+}
 bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_w, atas & bawah
-  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa
+  local LC_ALL=C.UTF-8 W line plain part garis isi=0 tunda=0 label="" sisa atas=0
   W=$(ui_w); garis=$(printf '─%.0s' $(seq 1 "$W"))
-  printf '%s╭%s╮%s\n' "$D" "$garis" "$N"
   if [[ -n ${1:-} ]]; then
-    printf '%s│%s%s%s%s%s│%s\n' "$D" "$N" "$B$C" "$(center "$1" "$W")" "$N" "$D" "$N"
+    atas=1; printf '%s╭%s╮%s\n' "$D" "$garis" "$N"
+    printf '%s│%s %s%s%s %s│%s\n' "$D" "$N" "$J$B" "$(center "$1" $(( W - 2 )))" "$N" "$D" "$N"
     [[ -n ${2:-} ]] && printf '%s│%s%s%s│%s\n' "$D" "$N" "$(center "$2" "$W")" "$D" "$N"
     tunda=1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line == "$SEKAT"* ]]; then
       label=${line#"$SEKAT"}
+      (( atas )) || continue
       if (( isi )) || [[ -n ${1:-} ]]; then tunda=1; fi
       continue
     fi
+    if (( ! atas )); then _tutup "╭" "╮" "$label"; atas=1; label=""; fi
     if (( tunda )); then
-      if [[ -n $label ]]; then
-        sisa=$(( W - ${#label} - 3 ))
-        printf '%s├─ %s%s%s %s┤%s\n' "$D" "$N$B" "$label" "$N$D" "${garis:0:sisa}" "$N"
-      else
-        printf '%s├%s┤%s\n' "$D" "$garis" "$N"
-      fi
+      _tutup "├" "┤" "$label"
       tunda=0; label=""
     fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
@@ -1623,6 +1651,7 @@ bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_
       done < <(printf '%s\n' "$plain" | fold -s -w "$W")
     fi
   done
+  (( atas )) || _tutup "╭" "╮" "$label"
   printf '%s╰%s╯%s\n' "$D" "$garis" "$N"
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombol-2]  -> baris menu
@@ -1663,6 +1692,17 @@ backup_umur() {   # umur (hari) backup terbaru, buatan manual maupun otomatis; k
   [[ -n $f ]] && echo $(( ( $(date +%s) - $(stat -c %Y "$f") ) / 86400 ))
 }
 
+server_trafik() {   # "byte_hari_ini byte_bulan_ini" seluruh server dari vnStat; kosong bila belum ada data
+  command -v vnstat >/dev/null || return 0
+  local nic
+  nic=$(ip route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+  # --oneline b: kolom 6 = total hari ini, kolom 11 = total bulan ini (byte)
+  vnstat ${nic:+-i "$nic"} --oneline b 2>/dev/null | awk -F';' '$6 ~ /^[0-9]+$/ && $11 ~ /^[0-9]+$/ {print $6, $11; exit}'
+}
+pasang_vnstat() {
+  apt-get install -y vnstat && systemctl enable --now vnstat || warn "vnStat gagal dipasang: trafik server tidak ditampilkan."
+}
+
 dashboard() {
   local W BW os up cores load1 cpu ram_u ram_t ram_p disk_u disk_t disk_p ip cd cdc sv svc since w t first
   local s_tot s_act s_lock x_tot x_act x_lock x_quota on_ssh on_x
@@ -1697,17 +1737,24 @@ dashboard() {
     END{n=0; for(k in o)n++; print n}')
 
   # ---- tampilan ----
-  local sub="${DOMAIN:--}  ·  ${ip:--}" ip_baris="" wd bk bt n=0
-  if (( ${#sub} > W )); then sub=${DOMAIN:--}; ip_baris=${ip:--}; fi
+  local wd bk bt n=0
   if [[ ${WATCHDOG:-on} == off ]]; then wd="${Y}off${N}"; else wd="${G}on${N}"; fi
   bk=$(backup_umur)
   if [[ -z $bk ]]; then bt="${Y}belum ada${N}"
   elif (( bk == 0 )); then bt="hari ini"
   else bt="$bk hari lalu"; fi
+  spanduk "${BRAND:-TUNNEL MANAGER}"
   {
-  sekat "SISTEM"
-  echo " ${os:-?}  ${D}·${N}  aktif ${up:--}"
-  [[ -n $ip_baris ]] && baris "IP" "$ip_baris"
+  local db="${DB_PORTS[*]}"
+  sekat "JARINGAN"
+  baris "Domain" "${DOMAIN:--}"
+  baris "IP"     "${ip:--}"
+  baris "Port"   "WS 80/443 · SSH $(ssh_port) · DB ${db// /,}"
+  baris "TLS"    "$cdc"
+  sekat "SERVER"
+  baris "OS"    "${os:-?}"
+  baris "Aktif" "${up:--}"
+  baris "Waktu" "$(waktu_server)"
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  load ${load1:--}"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
@@ -1718,18 +1765,30 @@ dashboard() {
     svc+=$(printf '%-11s' "$sv")
     (( ++n % 3 == 0 )) && { echo "${svc%%+( )}"; svc=""; }
   done
-  local db="${DB_PORTS[*]}"
-  baris "Port"     "WS 80/443 · SSH $(ssh_port) · DB ${db// /,}"
-  baris "TLS"      "$cdc"
   baris "Watchdog" "$wd"
   baris "Backup"   "$bt"
   sekat "AKUN"
   printf " ${D}%-5s%6s%6s%6s%6s%8s${N}\n" "" TOTAL AKTIF KUNCI HABIS ONLINE
   printf " %-5s%6s%6s%6s%6s%8s\n" SSH  "${s_tot:-0}" "${s_act:-0}" "${s_lock:-0}" "-"             "${on_ssh:-0}"
   printf " %-5s%6s%6s%6s%6s%8s\n" XRAY "${x_tot:-0}" "${x_act:-0}" "${x_lock:-0}" "${x_quota:-0}" "${on_x:-0}"
-  echo
-  baris "Trafik" "hari ini  $(hb "$(traffic_get "$(today)")")"
-  baris "Xray"   "kemarin   $(hb "$(traffic_get "$(date -d yesterday +%F)")")"
+  local proto; proto=$(awk -F'|' 'NF{n[$1]++} END{printf "VLESS %d · VMess %d · Trojan %d", n["vless"], n["vmess"], n["trojan"]}' "$XDB" 2>/dev/null)
+  baris "Protokol" "$proto"
+  # satu angka saja: total VPS (vnStat, sudah mencakup Xray & SSH); tanpa vnStat tampilkan Xray
+  if command -v vnstat >/dev/null; then
+    local sv_hari="" sv_bulan=""
+    read -r sv_hari sv_bulan < <(server_trafik)
+    sekat "TRAFIK VPS"
+    if [[ -n $sv_bulan ]]; then
+      baris "Hari ini" "$(hb "$sv_hari")"
+      baris "Bln ini"  "$(hb "$sv_bulan")"
+    else
+      echo " ${D}Sedang mengumpulkan data${N}"
+    fi
+  else
+    sekat "TRAFIK XRAY"
+    baris "Hari ini" "$(hb "$(traffic_get "$(today)")")"
+    baris "Kemarin"  "$(hb "$(traffic_get "$(date -d yesterday +%F)")")"
+  fi
   sekat
 
   # ---- peringatan (hanya tampil jika ada) ----
@@ -1771,8 +1830,22 @@ dashboard() {
       done < <(fold -s -w $((W - 3)) <<<"$w")
     done
   fi
-  if [[ ${1:-} == menu ]]; then sekat "MENU"; menu_block; fi
-  } | bingkai "TUNNEL MANAGER  v$VERSION" "$sub"
+  } | bingkai
+  if [[ ${1:-} == menu ]]; then { sekat "MENU  v$VERSION"; menu_block; } | bingkai; fi
+}
+
+nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
+nama_set() {   # nama_set <nama>  ("" = kembali ke bawaan)
+  if [[ -n $1 ]] && ! nama_valid "$1"; then err "Nama 1-30 karakter: huruf, angka, spasi, . _ & -"; return 1; fi
+  conf_set BRAND "$1"; BRAND=$1; msg "Judul: ${BRAND:-TUNNEL MANAGER}"
+}
+nama_menu() {
+  local n
+  echo " Judul sekarang: ${BRAND:-TUNNEL MANAGER}"
+  read -rp "Nama usaha baru (- = bawaan, Enter = batal): " n
+  [[ -n $n ]] || { batal; return 1; }
+  [[ $n == - ]] && n=""
+  nama_set "$n"
 }
 
 motd_apply() {   # pasang/lepas dasbor otomatis saat login root, sesuai $MOTD (default on)
@@ -1799,7 +1872,8 @@ menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
   opsi 1 "Akun SSH"  5 "$md" 17
   opsi 2 "Akun Xray" 6 "Backup & restore" 17
   opsi 3 "Layanan"   7 "Log" 17
-  opsi 4 "$tg"       0 "Keluar" 17
+  opsi 4 "$tg"       8 "Nama usaha" 17
+  opsi 0 "Keluar"
 }
 
 _svc_status() {
@@ -2139,6 +2213,8 @@ _restore_apply() {   # _restore_apply <folder-hasil-ekstrak>
     mo=$(_conf_val "$x/tunnel.conf" MOTD);     old_dom=$(_conf_val "$x/tunnel.conf" DOMAIN)
     if [[ -n $tg && -n $tgc ]]; then conf_set TG_TOKEN "$tg"; conf_set TG_CHAT "$tgc"; TG_TOKEN=$tg; TG_CHAT=$tgc; fi
     if [[ $mo == on || $mo == off ]]; then conf_set MOTD "$mo"; MOTD=$mo; fi
+    local nm; nm=$(sed -n 's/^BRAND=//p' "$x/tunnel.conf" | head -n 1); nm=${nm//\\/}
+    if nama_valid "$nm"; then conf_set BRAND "$nm"; BRAND=$nm; fi
     motd_apply
   fi
 
@@ -2364,6 +2440,7 @@ main_menu() {
       5) motd_toggle; echo; pause;;
       6) backup_menu;;
       7) log_menu;;
+      8) nama_menu; echo; pause;;
       0) exit 0;;
     esac
   done
@@ -2386,6 +2463,7 @@ main() {
              [[ -f $CONF ]] || { err "Tunnel Manager belum terpasang."; exit 1; }
              uninstall_all "${2:-}";;
     info)    need_root; load_conf; dashboard;;
+    nama)    need_root; load_conf; nama_set "${2:-}";;
     fix)     need_root; load_conf; svc_fix;;
     motd)    need_root; load_conf
              case "${2:-}" in
@@ -2395,7 +2473,7 @@ main() {
     menu)    need_root; load_conf
              [[ -f $CONF ]] || { err "Belum terpasang. Jalankan: bash $0 install"; exit 1; }
              main_menu;;
-    *)       echo "Pemakaian: $0 {install [DOMAIN [EMAIL]] [--yes]|upgrade|menu|info|fix|motd|cron|watchdog|autobackup|report|uninstall}"; exit 1;;
+    *)       echo "Pemakaian: $0 {install [DOMAIN [EMAIL]] [--yes]|upgrade|menu|info|nama [NAMA]|fix|motd|cron|watchdog|autobackup|report|uninstall}"; exit 1;;
   esac
 }
 
