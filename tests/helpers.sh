@@ -84,7 +84,7 @@ setup() {
   DROPBEAR_DEFAULT=$T/dropbear.default; mkdir -p "$T/f2b"; F2B_JAIL=$T/f2b/jail.local; F2B_FILTER=$T/f2b/filter.conf
   DB_PORTS=(109 143); DROPBEAR_PORTS=""; unset DROPBEAR_FAIL UFW_STATE
   XLOGDIR=$T/xlog; mkdir -p "$XLOGDIR"; XLOG=$XLOGDIR/access.log; XRAY_WAIT=0; unset XRAY_FAIL SVC_USER SVC_GROUP
-  BACKUP_DIR=$T/bk; MOTD_FILE=$T/motd.sh; NGINX_CONF=$T/nginx.conf; LOG=$T/tunnel.log
+  LOCK=$T/lock; RESETDB=$BASE/reset.db; IPDB=$BASE/iplimit.db; BACKUP_DIR=$T/bk; MOTD_FILE=$T/motd.sh; NGINX_CONF=$T/nginx.conf; LOG=$T/tunnel.log
   CALLS=$T/calls; SYSUSERS=$T/sysusers; XOUT='{}'
   local f; for f in "$SSHDB" "$XDB" "$CALLS" "$SYSUSERS" "$LOG" "$XLOG"; do : > "$f"; done
   DOMAIN=vpn.contoh.com; EMAIL=a@b.c; TG_TOKEN=""; TG_CHAT=""; MOTD=on; TORRENT=""
