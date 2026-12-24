@@ -12,6 +12,18 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.2]
+
+### Ditambahkan
+- Batas koneksi baru SSH WebSocket per IP di Nginx (20/menit, burst 20).
+- Akun Xray > Atur kuota: reset pemakaian bulanan otomatis, dan notifikasi bila jumlah IP melewati batas.
+- Laporan harian/mingguan ke Telegram (menu Telegram), dan menu Log.
+
+## [3.1]
+
+### Diperbaiki
+- Menu tidak lagi menahan kunci selama menunggu ketikan. Sesi yang terputus tidak membuat menu, cron, atau watchdog macet.
+
 ## [3.0]
 
 ### Diubah
