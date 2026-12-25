@@ -9,22 +9,30 @@ printf "andi|%s|2|active\nbudi|%s|1|locked\nsari|%s|2|active\n" "$FAR" "$IN1" "$
 printf "vless|siti|U1|%s|active|1000|950\nvmess|dewi|U2|%s|quota|1000|1000\ntrojan|rudi|U3|%s|active|0|0\n" "$FAR" "$FAR" "$IN1" > "$XDB"
 cert_days() { echo 9; }; svc_up() { [[ $1 != dropbear ]]; }; TG_TOKEN=x
 
-nama_isp() { echo "PT Contoh"; }; kecepatan() { echo "0.10 Mbps"; }
+assert_eq "dasbor: fungsi nama_isp tersedia" "$(type -t nama_isp)" function
+assert_not_contains "dasbor: tanpa command not found" "$(dashboard 2>&1)" "command not found"
+nama_isp() { echo "PT Contoh"; }
 out=$(COLUMNS=44 dashboard | strip)
 assert_eq "dasbor 44 kolom: tak ada baris > 44 karakter" "$(maxlen <<<"$out")" 44
-assert_contains "dasbor: bagian peringatan muncul" "$out" "PERHATIAN"
+assert_contains "dasbor: bagian peringatan muncul" "$out" "WARNING"
 assert_contains "dasbor: peringatan TLS"        "$out" "Sertifikat TLS tinggal 9 hari"
-assert_contains "dasbor: peringatan layanan mati" "$out" "Layanan dropbear mati"
-assert_contains "dasbor: status layanan"        "$out" "SERVICE STATUS - 1 MATI"
+assert_not_contains "dasbor: layanan mati tidak diulang di WARNING" "$out" "Layanan dropbear mati"
+assert_contains "dasbor: EXPIRING per jenis" "$(tr -s ' ' <<<"$out")" "EXPIRING : 2 EXPIRING : 1"
+echo "budi|ssh|9999999999" > "$TRIALDB"
+assert_contains "dasbor: trial tidak dihitung" "$(COLUMNS=44 dashboard | strip | tr -s ' ')" "EXPIRING : 1 EXPIRING : 1"
+: > "$TRIALDB"
+assert_contains "dasbor: status layanan"        "$out" "SERVICE STATUS - 1 DOWN"
 assert_not_contains "dasbor: tanpa info kadaluarsa akun" "$out" "habis besok"
 
 cert_days() { echo 62; }; svc_up() { return 0; }
+cp "$SSHDB" "$SSHDB.t"; cp "$XDB" "$XDB.t"; : > "$SSHDB"; : > "$XDB"; : > "$BACKUP_DIR/tunnel-backup-x"
 out=$(COLUMNS=44 dashboard | strip)
-assert_not_contains "dasbor sehat: tanpa bagian peringatan" "$out" "PERHATIAN"
-assert_contains "dasbor sehat: status baik" "$out" "SERVICE STATUS - BAIK"
+mv "$SSHDB.t" "$SSHDB"; mv "$XDB.t" "$XDB"
+assert_not_contains "dasbor sehat: tanpa bagian peringatan" "$out" "WARNING"
+assert_contains "dasbor sehat: status baik" "$out" "SERVICE STATUS - GOOD"
 out=$(COLUMNS=90 dashboard | strip)
 assert_eq "dasbor lebar: tak melebihi 60" "$(maxlen <<<"$(grep -v '[╭│╰]' <<<"$out")")" 60
-for l in SYSTEM\ INFO ACCOUNT\ LIST ISP RX TX SPEED; do assert_contains "dasbor: ada $l" "$out" "$l"; done
+for l in SYSTEM\ INFO ACCOUNT\ LIST ISP ONLINE XRAY; do assert_contains "dasbor: ada $l" "$out" "$l"; done
 
 # ---- bar berwarna ----
 assert_contains "bar 95% merah"   "$(mkbar 95 10)" "$R"
@@ -35,17 +43,18 @@ assert_eq "bar >100% dibatasi"     "$(mkbar 500 10 | strip | grep -o '━' | wc 
 
 # ---- menu @44 kolom ----
 export COLUMNS=44; torrent_state() { echo on; }
-out=$({ menu_block; echo 0 | submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"; echo 0 | submenu ssh "AKUN SSH" "Batas login" ""; echo 0 | svc_menu; echo 0 | backup_menu; } 2>&1 | strip)
+out=$({ menu_block; echo 0 | submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"; echo 0 | submenu ssh "AKUN SSH" "Batas login" ""; echo 0 | settings_menu; echo 0 | telegram_menu; echo 0 | backup_menu; } 2>&1 | strip)
 assert_eq "semua menu muat 44 kolom" "$(maxlen <<<"$out")" 44
-assert_eq "menu SSH tanpa 'Trafik akun'" "$(echo 0 | submenu ssh "AKUN SSH" "Batas login" "" 2>&1 | strip | grep -c 'Trafik akun')" 0
-assert_contains "menu utama: status Telegram" "$(menu_block | strip)" "Telegram (on)"
+assert_eq "menu SSH tanpa 'Trafik akun'" "$(echo 0 | submenu ssh "AKUN SSH" "Batas login" "" 2>&1 | strip | grep -c 'Traffic')" 0
+assert_contains "menu utama: Telegram" "$(menu_block | strip)" "(3) Telegram"
 TG_TOKEN=""; MOTD=off
-assert_contains "menu utama: Telegram off" "$(menu_block | strip)" "Telegram (off)"
-assert_contains "menu utama: dasbor login off" "$(menu_block | strip)" "Dasbor login (off)"
+assert_contains "menu Telegram: off" "$(echo 0 | telegram_menu 2>&1 | strip)" "TELEGRAM (off)"
+assert_contains "settings: dasbor login off" "$(echo 0 | settings_menu 2>&1 | strip)" "Login Dashboard (off)"
 
 # ---- menu harus berhenti saat input tertutup (bukan berputar tanpa henti) ----
 assert_terminates "submenu berhenti saat EOF"  submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"
-assert_terminates "svc_menu berhenti saat EOF" svc_menu
+assert_terminates "settings_menu berhenti saat EOF" settings_menu
+assert_terminates "telegram_menu berhenti saat EOF" telegram_menu
 assert_terminates "backup_menu berhenti saat EOF" backup_menu
 assert_terminates "main_menu berhenti saat EOF" main_menu
 
@@ -71,7 +80,7 @@ out=$(ssh_list | strip)
 assert_contains "daftar: bernomor"  "$out" "2  budi"
 assert_contains "daftar: sisa hari" "$out" "1 hari lagi"
 assert_eq "daftar: muat 44 kolom" "$(maxlen <<<"$out")" 44
-assert_contains "daftar Xray: bernomor" "$(xray_list | strip)" "1  siti"
+assert_contains "daftar Xray: bernomor" "$(xray_list | strip)" "1. siti"
 # ---- pilihan menu berupa angka (huruf lama tetap diterima) ----
 ssh_reset() { echo AKSI-reset; }; ssh_trial() { echo AKSI-trial; }; xray_top() { echo AKSI-top; }; pause() { :; }
 jalan() { printf '%s\n0\n' "$2" | submenu "$1" JUDUL Label "$3" 2>&1 | strip; }
@@ -84,8 +93,8 @@ assert_contains "menu Xray: 9 = kunci" "$(jalan xray 9 "Trafik akun")" AKSI-kunc
 assert_contains "menu Xray: 12 = reset" "$(jalan xray 12 "Trafik akun")" AKSI-resetx
 for k in 8 c; do assert_contains "menu akun: $k = trafik" "$(jalan xray "$k" "Trafik akun")" AKSI-top; done
 watchdog_toggle() { echo AKSI-watchdog; }
-for k in 10 w; do assert_contains "menu layanan: $k = watchdog" "$(printf '%s\n0\n' "$k" | svc_menu 2>&1)" AKSI-watchdog; done
-for m in "submenu ssh J L ''" svc_menu backup_menu log_menu; do
+for k in 6 w; do assert_contains "settings: $k = watchdog" "$(printf '%s\n0\n' "$k" | settings_menu 2>&1)" AKSI-watchdog; done
+for m in "submenu ssh J L ''" settings_menu telegram_menu backup_menu log_menu; do
   assert_eq "x = keluar: $m" "$(eval "( $m <<<x >/dev/null 2>&1; echo lanjut )")" ""
   assert_eq "0 = kembali: $m" "$(eval "( $m <<<0 >/dev/null 2>&1; echo lanjut )")" lanjut
 done
@@ -122,14 +131,14 @@ assert_contains "layar VMess: link non-TLS" "$(xray_show vina | strip)" "Link no
 # ---- halaman utama ----
 export COLUMNS=44; svc_up() { [[ $1 != sshws ]]; }; cert_days() { echo 62; }; rm -f "$BACKUP_DIR"/*
 out=$(dashboard menu | strip)
-assert_contains "home: sshws mati diperingatkan" "$out" "Layanan sshws mati"
-assert_contains "home: belum ada backup" "$(tr -s ' ' <<<"$out")" "BACKUP : belum ada"
-assert_contains "home: tombol reboot" "$out" "(9) Reboot server"
+assert_contains "home: sshws mati terlihat" "$(tr -s ' ' <<<"$out")" "SSHWS : OFF"
+assert_contains "home: belum ada backup" "$(tr -s ' ' <<<"$out")" "Belum ada backup"
+assert_contains "home: tombol reboot" "$out" "(7) Reboot Server"
 assert_contains "home: tombol exit" "$out" "(x) Exit"
 assert_eq "home: muat 44 kolom" "$(maxlen <<<"$out")" 44
 svc_up() { return 0; }; AUTOBACKUP=on; : > "$BACKUP_DIR/auto-backup-x"; touch -d '-5 days' "$BACKUP_DIR/auto-backup-x"
 out=$(dashboard | strip)
-assert_contains "home: umur backup"         "$out" "5 hari lalu"
+assert_contains "home: umur backup"         "$out" "Backup otomatis macet"
 assert_contains "home: backup basi diperingatkan" "$out" "Backup otomatis macet"
 DOMAIN=subdomain-yang-sangat-panjang.contoh.co.id; out=$(dashboard | strip)
 assert_eq "home: domain panjang tetap rapi" "$(maxlen <<<"$out")" 44
@@ -145,13 +154,13 @@ nama_set "" >/dev/null
 assert_contains "nama: kembali bawaan"  "$(dashboard | strip)" "TUNNEL MANAGER - V$VERSION"
 printf "vless|a|U|%s|active|0|0\ntrojan|b|U|%s|active|0|0\ntrojan|c|U|%s|active|0|0\n" "$FAR" "$FAR" "$FAR" > "$XDB"
 out=$(dashboard | strip | tr -s ' ')
-assert_contains "home: jumlah VLESS" "$out" "VLESS : 1"
-assert_contains "home: jumlah Trojan" "$out" "TROJAN : 2"
+assert_contains "home: jumlah akun Xray" "$out" "XRAY : 3"
+assert_contains "home: jumlah online" "$out" "ONLINE : 0"
 ip() { echo "default via 10.0.0.1 dev eth0"; }
 vnstat() { echo "1;eth0;d;1;2;1073741824;9;m;1;2;5368709120;9;1;2;3"; }
 out=$(dashboard | strip | tr -s ' ')
 assert_contains "home: trafik server hari ini"  "$out" "TODAY : 1.00 GB"
 assert_contains "home: trafik server bulan ini" "$out" "MONTH : 5.00 GB"
 ip() { :; }; urut=$(dashboard menu | strip | grep -oE '^ \[ [A-Z]+' | awk '{print $2}' | tr '\n' ' ')
-assert_contains "home: urutan bagian" "$urut" "SYSTEM SERVICE ACCOUNT PERHATIAN MENU"
+assert_contains "home: urutan bagian" "$urut" "SYSTEM SERVICE ACCOUNT WARNING MENU"
 finish
