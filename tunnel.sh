@@ -18,7 +18,7 @@
 #    tunnel nama "NAMA"       ganti judul dengan nama usaha (kosong = bawaan)
 #    tunnel fix               periksa & perbaiki Xray yang mati
 #    tunnel motd on|off       dasbor otomatis saat login root (default: on)
-#  Menu: SSH Account, Xray Account, Services, Backup & Restore, Logs, Settings
+#  Menu: SSH Account, Xray Account, Telegram, Backup & Restore, Logs, Settings
 #  Per akun: info, reset kredensial, akun trial, trafik per akun (Xray); blokir torrent (Xray)
 #    tunnel cron              dipanggil otomatis tiap 5 menit
 #    tunnel watchdog [on|off] periksa layanan & hidupkan yang mati (cron tiap menit)
@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.9
+VERSION=4.10
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -67,7 +67,7 @@ DEFAULT_LIMIT=2             # batas login SSH bersamaan (0 = tanpa batas)
 ACTIVE_WINDOW=5             # menit, jendela "aktif" untuk cek login Xray
 API_PORT=10085              # Xray stats API (hanya 127.0.0.1)
 SSHWS_PORT=10004            # inbound SSH-WS (hanya 127.0.0.1)
-DB_PORTS=(109 143)          # port Dropbear (bisa diganti lewat menu Services > Dropbear Port)
+DB_PORTS=(109 143)          # port Dropbear (bisa diganti lewat menu Settings > Dropbear Port)
 DROPBEAR_DEFAULT=/etc/default/dropbear
 F2B_JAIL=/etc/fail2ban/jail.d/tunnel-dropbear.local
 F2B_FILTER=/etc/fail2ban/filter.d/tunnel-dropbear.conf
@@ -137,18 +137,34 @@ tg_once() {    # tg_once <kunci> <detik> <pesan>   -> kirim maksimal sekali per 
 }
 evt() { log "$*"; tg_send "[${DOMAIN:-$(hostname)}] $*"; }   # catat + kirim ke Telegram
 
-tg_setup() {
-  local c t id
-  {
-  echo "Status: $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
-  echo " [1] Atur token bot & chat ID"
-  echo " [2] Kirim pesan tes"
-  echo " [3] Nonaktifkan notifikasi"
-  echo " [4] Laporan berkala (${REPORT:-off})"
-  echo " (Buat bot via @BotFather; chat ID bisa dilihat lewat @userinfobot."
-  echo "  Kirim satu pesan ke bot Anda dulu agar bot boleh membalas.)"
-  } | bingkai "TELEGRAM"
-  read -rp "$PILIH" c
+telegram_menu() {
+  local c st
+  while true; do
+    clear
+    if [[ -n ${TG_TOKEN:-} ]]; then st=on; else st=off; fi
+    {
+    opsi 1 "Set Token & Chat ID"
+    opsi 2 "Send Test"
+    opsi 3 "Disable"
+    opsi 4 "Scheduled Report (${REPORT:-off})"
+    sekat
+    echo " Buat bot lewat @BotFather, cek chat ID"
+    echo " di @userinfobot, lalu kirim satu pesan"
+    echo " ke bot Anda agar bot boleh membalas."
+    sekat
+    kembali
+    } | KAKI=1 bingkai "TELEGRAM ($st)"
+    read -rp "$PILIH" c || return
+    case $c in
+      [1-4]) ( tg_setup "$c" ); load_conf; echo; pause;;
+      0) return;;
+      x|X) exit 0;;
+    esac
+  done
+}
+
+tg_setup() {   # tg_setup <nomor aksi>
+  local c=$1 t id
   case $c in
     1) read -rp "Token bot (Enter = batal): " t; [[ -n $t ]] || { batal; return; }; read -rp "Chat ID (Enter = batal): " id; [[ -n $id ]] || { batal; return; }
        [[ $t =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { err "Format token tidak valid."; return; }
@@ -1639,9 +1655,9 @@ EOF
   xray_restart_checked || warn "Xray belum berjalan dengan konfigurasi dasar; melanjutkan..."
   xray_patch || { err "Gagal menambahkan stats API / SSH-WS ke Xray."; exit 1; }
   pasang_vnstat
-  torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Services)."
+  torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Settings)."
   setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
-  if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Services > Sync Xray."; fi   # pemasangan ulang: akun lama dipulihkan
+  if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Settings > Sync Xray."; fi   # pemasangan ulang: akun lama dipulihkan
   systemctl enable xray
 
   open_firewall
@@ -1669,7 +1685,7 @@ upgrade_all() {
   xray_patch || { err "Gagal memperbarui Xray (konfigurasi lama dipertahankan)."; exit 1; }
   setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ ${TORRENT:-on} != off ]]; then
-    torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Services > Anti-Torrent)."
+    torrent_set on && msg "Blokir torrent Xray diaktifkan (matikan lewat menu Settings > Anti-Torrent)."
   fi
 
   pasang_vnstat
@@ -1765,14 +1781,14 @@ bingkai() {   # isi dari stdin; bingkai [judul]  -> bagian dipisah garis bergrad
   fi
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2]  -> baris menu; nomor rata kanan, kolom kanan tetap
-  local w=23; (( $(ui_w) >= 58 )) || w=17
+  local w=23; (( $(ui_w) >= 58 )) || w=${OPSI_W:-17}
   if [[ -n ${3:-} ]]; then printf '%4s %-*s%4s %s\n' "($1)" "$w" "$2" "($3)" "$4"
   else printf '%4s %s\n' "($1)" "$2"; fi
 }
 kembali() {   # tombol kembali & exit di tengah bawah
   local c="" p; [[ -n $N ]] && c=$R
-  p=$(( ($(ui_w) + 2 - 30) / 2 ))
-  printf '%*s%s%*s%s%s%s\n' "$p" "" "(0) Kembali" 11 "" "$c" "(x) Exit" "$N"
+  p=$(( ($(ui_w) + 2 - 27) / 2 ))
+  printf '%*s%s%*s%s%s%s\n' "$p" "" "(0) Back" 11 "" "$c" "(x) Exit" "$N"
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
   local p=${1:-0} w=${2:-10} f i col out=""
@@ -1793,8 +1809,10 @@ exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluar
   echo "${out%, }"
 }
 
-exp_count() {   # exp_count <file> <kolom-exp>  -> jumlah akun yang kadaluarsa <= 3 hari
-  awk -F'|' -v c="$2" -v t="$(today)" -v d="$(date -d "+3 days" +%F)" 'NF && $c>t && $c<=d{n++} END{print n+0}' "$1" 2>/dev/null
+exp_count() {   # exp_count <file> <kolom-user> <kolom-exp>  -> jumlah akun (bukan trial) yang habis <= 3 hari
+  awk -F'|' -v u="$2" -v c="$3" -v t="$(today)" -v d="$(date -d "+3 days" +%F)" -v tf="$TRIALDB" '
+    BEGIN{while((getline l < tf)>0){split(l,a,"|"); trial[a[1]]=1}}
+    NF && $c>t && $c<=d && !($u in trial){n++} END{print n+0}' "$1" 2>/dev/null
 }
 baris() { printf " %s%-6s :%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
 lama_aktif() {   # "up 1 week, 2 days, 3 hours" -> "1 minggu 2 hari"
@@ -1815,6 +1833,17 @@ server_trafik() {   # "byte_hari_ini byte_bulan_ini" seluruh server dari vnStat;
   vnstat ${nic:+-i "$nic"} --oneline b 2>/dev/null | awk -F';' '$6 ~ /^[0-9]+$/ && $11 ~ /^[0-9]+$/ {print $6, $11; exit}'
 }
 nic_utama() { ip route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
+
+nama_isp() {   # nama penyedia VPS dari ipinfo.io, di-cache 7 hari (gagal: dicoba lagi besok)
+  local f=$BASE/.isp v umur=10080
+  [[ $(cat "$f" 2>/dev/null) == - ]] && umur=1440
+  if [[ ! -s $f ]] || [[ -n $(find "$f" -mmin +"$umur" 2>/dev/null) ]]; then
+    v=$(curl -fs4 -m 3 https://ipinfo.io/org 2>/dev/null | head -n 1 | tr -cd 'A-Za-z0-9 .,&()_-')
+    v=${v#AS+([0-9]) }
+    echo "${v:--}" 2>/dev/null > "$f"
+  fi
+  cat "$f" 2>/dev/null || echo "-"
+}
 
 reboot_server() {
   local j
@@ -1893,15 +1922,11 @@ dashboard() {
   kanan=("$(kanan_isi OS "${os:-?}")" "$(kanan_isi UPTIME "${up:--}")" "$(kanan_isi ISP "${isp:0:20}")" "$(kanan_isi DOMAIN "${DOMAIN:--}")"
          "$(kanan_isi TODAY "${hari:--}")" "$(kanan_isi MONTH "${bulan:--}")")
   if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then warns+=("Sertifikat TLS tinggal $cd hari"); fi
-  for sv in ssh dropbear nginx xray sshws cron; do svc_up "$sv" || warns+=("Layanan $sv mati"); done
   (( ${disk_p:-0} >= 90 )) && warns+=("Disk hampir penuh (${disk_p}%)")
   if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then warns+=("Backup otomatis macet (menu 4)")
   elif [[ -z $bk ]]; then warns+=("Belum ada backup (menu 4)")
   elif (( bk > 7 )); then warns+=("Backup terakhir $bk hari lalu"); fi
-  local e_ssh e_x
-  e_ssh=$(exp_count "$SSHDB" 2); e_x=$(exp_count "$XDB" 4)
-  if (( e_ssh + e_x )); then warns+=("Segera habis: SSH $e_ssh, Xray $e_x (<=3 hari)"); fi
-  [[ ${WATCHDOG:-on} == off ]] && warns+=("Watchdog mati (menu 3)")
+  [[ ${WATCHDOG:-on} == off ]] && warns+=("Watchdog mati (menu 6)")
   [[ -f /var/run/reboot-required ]] && warns+=("Server perlu reboot")
   (( mati )) && st="$mati DOWN"
 
@@ -1928,9 +1953,16 @@ dashboard() {
       IFS='|' read -r a b c d <<<"$x"
       printf ' %-8s : %s%-*s%s%-8s : %s%s%s\n' "$a" "$tq" $(( kol - 12 )) "$b" "$N" "$c" "$tq" "$d" "$N"
     done
+    local e_ssh e_x kr="" kn=""
+    e_ssh=$(exp_count "$SSHDB" 1 2); e_x=$(exp_count "$XDB" 2 4)
+    if (( e_ssh + e_x )); then
+      (( e_ssh )) && printf -v kr '%-8s : %s' EXPIRING "$e_ssh"
+      (( e_x )) && printf -v kn '%-8s : %s' EXPIRING "$e_x"
+      printf ' %s%-*s%s%s\n' "$R" $(( kol - 1 )) "$kr" "$kn" "$N"
+    fi
     if (( ${#warns[@]} )); then
       sekat "WARNING"
-      for x in "${warns[@]}"; do echo " $R$x$N"; done
+      for x in "${warns[@]}"; do echo " $R● $x$N"; done
     fi
     if [[ ${1:-} == menu ]]; then
       sekat "MENU"; menu_block
@@ -1974,33 +2006,10 @@ motd_toggle() { if [[ ${MOTD:-on} == off ]]; then motd_set on; else motd_set off
 
 menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
   local w=23 i; (( $(ui_w) >= 58 )) || w=17
-  local k=("SSH Account" "Xray Account" "Services") n=("Backup & Restore" "Logs" "Settings")
+  local k=("SSH Account" "Xray Account" "Telegram") n=("Backup & Restore" "Logs" "Settings")
   for i in 0 1 2; do printf ' (%d) %-*s (%d) %s\n' $(( i + 1 )) "$w" "${k[i]}" $(( i + 4 )) "${n[i]}"; done
 }
 
-settings_menu() {
-  local c tg md
-  while true; do
-    clear
-    if [[ -n ${TG_TOKEN:-} ]]; then tg=on; else tg=off; fi
-    if [[ ${MOTD:-on} == off ]]; then md=off; else md=on; fi
-    {
-    opsi 1 "Telegram ($tg)"
-    opsi 2 "Login Dashboard ($md)"
-    opsi 3 "Business Name"
-    sekat
-    kembali
-    } | KAKI=1 bingkai "SETTINGS"
-    read -rp "$PILIH" c || return
-    case $c in
-      1) tg_setup; echo; pause;;
-      2) motd_toggle; echo; pause;;
-      3) nama_menu; echo; pause;;
-      0) return;;
-      x|X) exit 0;;
-    esac
-  done
-}
 
 _svc_status() {
   local s
@@ -2186,30 +2195,34 @@ svc_fix() {   # periksa & perbaiki Xray yang mati
   xray_verify
 }
 
-svc_menu() {
-  local c act
+settings_menu() {
+  local c act md OPSI_W=13
   while true; do
     clear
+    if [[ ${MOTD:-on} == off ]]; then md=off; else md=on; fi
     {
-    sekat "SERVICES"
-    opsi 1 "Status" 4 "Sync Xray"
+    sekat "SERVICE"
+    opsi 1 "Status"       4 "Sync Xray"
     opsi 2 "Restart All"  5 "Fix Xray"
-    opsi 3 "Restart One"
-    sekat "SETTINGS"
-    opsi 6 "Renew TLS" 9  "Anti-Torrent ($(torrent_state))"
-    opsi 7 "Change Domain"   10 "Watchdog (${WATCHDOG:-on})"
-    opsi 8 "Dropbear Port"
+    opsi 3 "Restart One"  6 "Watchdog (${WATCHDOG:-on})"
+    sekat "CONFIGURATION"
+    opsi 7 "Change Domain" 10 "Anti-Torrent ($(torrent_state))"
+    opsi 8 "Renew TLS"     11 "Login Dashboard ($md)"
+    opsi 9 "Dropbear Port" 12 "Business Name"
     sekat
     kembali
-    } | KAKI=1 bingkai "SERVICES"
+    } | KAKI=1 bingkai "SETTINGS"
     read -rp "$PILIH" c || return
     act=""
     case $c in
-      1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
-      4) act=sync;;   5) act=fix;;   6) act=cert;;   7) act=domain;;   8) act=dropbear;;   9) act=torrent;;  10|w|W) act=watchdog;;  0) return;; x|X) exit 0;;
+      1) act=svc_status;;  2) act=svc_restart_all;; 3) act=svc_restart_one;;
+      4) act=svc_sync;;    5) act=svc_fix;;         6|w|W) act=svc_watchdog;;
+      7) act=svc_domain;;  8) act=svc_cert;;        9) act=svc_dropbear;;
+      10) act=svc_torrent;; 11) act=motd_toggle;;   12) act=nama_menu;;
+      0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
-    ( "svc_$act" )
+    ( "$act" )
     load_conf
     echo; pause
   done
@@ -2327,7 +2340,7 @@ _restore_apply() {   # _restore_apply <folder-hasil-ekstrak>
 
   # 3. Xray: database + daftar klien di config
   cat "$x/xray.db" > "$XDB"
-  xray_sync || warn "Sinkronisasi Xray gagal; coba menu Services > Sync Xray."
+  xray_sync || warn "Sinkronisasi Xray gagal; coba menu Settings > Sync Xray."
   n_x=$(grep -c . "$XDB")
 
   # 4. riwayat trafik & pengaturan (Telegram, dasbor login); domain TIDAK ditimpa
@@ -2534,14 +2547,14 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
     clear
     {
     sekat "ACCOUNT"
-    opsi 1 "Create"      5 "Delete"
-    opsi 2 "List"    6 "Info"
-    opsi 3 "Online Users" 7 "Trial"
+    opsi 1 "Create Account"      5 "Delete Account"
+    opsi 2 "List Account"    6 "Info Account"
+    opsi 3 "Online Users" 7 "Trial Account"
     local k=8   # nomor awal bagian keamanan; di Xray, 8 dipakai Trafik akun
-    if [[ -n $lc ]]; then k=9; opsi 4 "Renew" 8 "$lc"; else opsi 4 "Renew"; fi
+    if [[ -n $lc ]]; then k=9; opsi 4 "Renew Account" 8 "$lc"; else opsi 4 "Renew Account"; fi
     sekat "SECURITY & SETTINGS"
-    opsi $k        "Lock" $(( k + 2 )) "$l8"
-    opsi $(( k + 1 )) "Unlock" $(( k + 3 )) "Reset Credential"
+    opsi $k        "Lock Account" $(( k + 2 )) "$l8"
+    opsi $(( k + 1 )) "Unlock Account" $(( k + 3 )) "Reset Credential"
     sekat
     kembali
     } | KAKI=1 bingkai "$t"
@@ -2573,7 +2586,7 @@ main_menu() {
     case $c in
       1) submenu ssh  "SSH ACCOUNT"  "Login Limit" "";;
       2) submenu xray "XRAY ACCOUNT" "Set Quota" "Traffic";;
-      3) svc_menu;;
+      3) telegram_menu;;
       4) backup_menu;;
       5) log_menu;;
       6) settings_menu;;

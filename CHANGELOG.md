@@ -12,6 +12,18 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.10]
+
+### Diubah
+- Telegram menjadi menu utama sendiri (nomor 3).
+- Menu Services dan Settings digabung menjadi Settings (12 pilihan).
+- Menu akun memakai label "... Account"; tombol kembali menjadi "Back".
+- Akun yang habis dalam 3 hari tampil sebagai EXPIRING di ACCOUNT LIST (trial tidak dihitung).
+- WARNING diawali tanda ●; layanan mati tidak lagi diulang di sana.
+
+### Diperbaiki
+- ISP kosong dan error "nama_isp: command not found" di dasbor.
+
 ## [4.9]
 
 ### Diubah

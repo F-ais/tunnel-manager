@@ -29,7 +29,7 @@ notifikasi Telegram.
 | Hapus otomatis akun kadaluarsa (cron, tiap 5 menit) | ✔ | ✔ |
 | Notifikasi Telegram | ✔ | ✔ |
 | Backup & restore (opsional terenkripsi, bisa dikirim ke Telegram) | ✔ | ✔ |
-| Menu layanan: restart, perpanjang TLS, ganti domain, sinkron Xray | ✔ | ✔ |
+| Menu Settings: restart, perpanjang TLS, ganti domain, sinkron Xray | ✔ | ✔ |
 | Ganti port Dropbear + proteksi brute-force Dropbear (fail2ban) | ✔ | – |
 | Dasbor ringkasan di menu utama | ✔ | ✔ |
 | Dasbor otomatis saat login root | ✔ | ✔ |
@@ -115,9 +115,8 @@ Dasbor di menu utama menampilkan:
 - **System Info:** nama usaha, RAM, CPU, disk, IP, sisa sertifikat TLS, OS, uptime, ISP, domain,
   serta trafik server hari ini dan bulan ini (vnStat)
 - **Service Status:** ON/OFF tiap layanan
-- **Account List:** jumlah akun SSH dan Xray beserta jumlah yang online
-- **Warning** (hanya saat perlu): sertifikat TLS hampir habis, layanan mati, disk hampir penuh,
-  akun habis dalam 3 hari, backup belum ada / lebih dari 7 hari / otomatis macet,
+- **Account List:** jumlah akun SSH dan Xray, yang online, dan yang habis dalam 3 hari (tanpa trial)
+- **Warning** (hanya saat perlu): sertifikat TLS hampir habis, disk hampir penuh, backup belum ada / lebih dari 7 hari / otomatis macet,
   watchdog mati, atau server perlu reboot
 
 Nama ISP diambil dari `ipinfo.io` dan disimpan 7 hari. Menu **7) Reboot Server** meminta ketikan `REBOOT`.
@@ -134,7 +133,7 @@ untuk layar landscape atau PC (64 kolom ke atas).
 
 ### Telegram
 
-Menu **6) Settings > Telegram**: buat bot lewat `@BotFather`, kirim satu pesan ke bot
+Menu **3) Telegram**: buat bot lewat `@BotFather`, kirim satu pesan ke bot
 tersebut, lalu masukkan token dan chat ID. Notifikasi dikirim saat akun dibuat,
 diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login terlampaui,
 serta pengingat satu hari sebelum akun kadaluarsa.
@@ -180,13 +179,13 @@ yang terbesar, lalu riwayat 7 hari satu akun dalam bentuk bar. Data harian disim
 
 ### Blokir torrent (Xray)
 
-Menu **Services > Anti-Torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
+Menu **Settings > Anti-Torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
 protokol BitTorrent, supaya server tidak bermasalah dengan penyedia VPS karena keluhan abuse.
 Aktif secara default pada instalasi baru dan upgrade (bisa dimatikan). Pemblokiran bersifat
 *best effort*: torrent yang terenkripsi penuh atau lewat port acak kadang lolos deteksi, dan **akun SSH tidak
 terpengaruh**.
 
-### Menu Services
+### Menu Settings
 
 | Menu | Fungsi |
 |---|---|
@@ -215,7 +214,7 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
 
 ### Watchdog, backup otomatis, uninstall
 
-- `tunnel watchdog on|off` (atau menu Services > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- `tunnel watchdog on|off` (atau menu Settings > `6`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
 - Backup otomatis: menu Backup & Restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
 - `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 
@@ -292,7 +291,7 @@ salah dengan klien SSH, lalu menguji filter dan jail fail2ban terhadap log yang 
 
 ## Pemecahan masalah
 
-**Xray mati setelah install / upgrade.** Jalankan `tunnel fix` (atau menu Services → Fix Xray). Perintah ini memperbaiki
+**Xray mati setelah install / upgrade.** Jalankan `tunnel fix` (atau menu Settings → Fix Xray). Perintah ini memperbaiki
 izin log/config, memvalidasi konfigurasi, me-restart, dan menampilkan log bila masih gagal. Log lengkap:
 `journalctl -u xray -n 50 --no-pager`. Penyebab yang pernah ditemukan: log dimiliki user yang salah
 (layanan berjalan sebagai user `xray`, bukan `nobody`) dan berkas konfigurasi sementara tanpa ekstensi `.json`.
