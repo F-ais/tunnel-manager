@@ -146,6 +146,9 @@ serta pengingat satu hari sebelum akun kadaluarsa.
 - **SSH over WebSocket** (HTTP Custom dan sejenisnya): host `DOMAIN`, port 443 (SSL, SNI `DOMAIN`) atau 80, payload:
   `GET / HTTP/1.1[crlf]Host: DOMAIN[crlf]Upgrade: websocket[crlf][crlf]`
 
+Semua akun Xray juga bisa dipakai di port **80** (WebSocket tanpa TLS); linknya tampil di info akun.
+**VLESS dan Trojan di port 80 tidak terenkripsi**, jadi utamakan port 443.
+
 ### Info akun
 
 Menu **6) Info akun** di bagian SSH dan Xray menampilkan ulang detail akun. Untuk Xray, link

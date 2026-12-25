@@ -19,10 +19,12 @@ bash tunnel.sh upgrade
 - Nomor submenu akun: Hapus 5, Info 6, Trial 7, Kunci 8, Buka kunci 9, Batas login/kuota 10, Reset 11. Khusus Xray: Trafik akun 8, Kunci 9, Buka kunci 10, Kuota 11, Reset 12.
 - Nomor menu Layanan: Sinkron 4, Perbaiki Xray 5, TLS 6, Domain 7, Dropbear 8, Anti-torrent 9 (ditulis "Antitorrent").
 - Pilihan lain ditulis `[1]`.
-- Pilihan protokol Xray jadi daftar ke bawah; urutan 1 VMess, 2 VLESS, 3 Trojan, x kembali.
+- Pilihan protokol Xray jadi daftar ke bawah; urutan 1 VMess, 2 VLESS, 3 Trojan, 0 kembali, x exit.
+- Semua menu: `0` kembali, `x` keluar ke terminal (di menu utama `0` tetap diterima).
 - Layar buat akun, trial, dan info akun memakai format baru; link dan payload tidak dilipat.
 
 ### Ditambahkan
+- VLESS, VMess, dan Trojan WebSocket non-TLS di port 80, dengan link kedua di layar akun.
 - Info ISP, RX, TX, dan kecepatan saat ini di dasbor.
 - Menu 9: reboot server, dengan konfirmasi.
 - Peringatan disk hampir penuh dan server perlu reboot.

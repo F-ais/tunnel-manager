@@ -647,10 +647,13 @@ xray_client_del() {   # proto user
 xray_link() {   # proto user secret
   local d=$DOMAIN j
   case $1 in
-    vless)  echo "vless://$3@$d:443?encryption=none&security=tls&sni=$d&type=ws&host=$d&path=%2Fvless#$2";;
-    trojan) echo "trojan://$3@$d:443?security=tls&sni=$d&type=ws&host=$d&path=%2Ftrojan#$2";;
-    vmess)  j=$(jq -nc --arg ps "$2" --arg d "$d" --arg id "$3" \
-              '{v:"2",ps:$ps,add:$d,port:"443",id:$id,aid:"0",scy:"auto",net:"ws",type:"none",host:$d,path:"/vmess",tls:"tls",sni:$d}')
+    vless)  if [[ ${4:-443} == 80 ]]; then echo "vless://$3@$d:80?encryption=none&security=none&type=ws&host=$d&path=%2Fvless#$2"
+            else echo "vless://$3@$d:443?encryption=none&security=tls&sni=$d&type=ws&host=$d&path=%2Fvless#$2"; fi;;
+    trojan) if [[ ${4:-443} == 80 ]]; then echo "trojan://$3@$d:80?security=none&type=ws&host=$d&path=%2Ftrojan#$2"
+            else echo "trojan://$3@$d:443?security=tls&sni=$d&type=ws&host=$d&path=%2Ftrojan#$2"; fi;;
+    vmess)  local port=${4:-443} tls=tls sni=$d; [[ $port == 80 ]] && { tls=""; sni=""; }
+            j=$(jq -nc --arg port "$port" --arg tls "$tls" --arg sni "$sni" --arg ps "$2" --arg d "$d" --arg id "$3" \
+              '{v:"2",ps:$ps,add:$d,port:$port,id:$id,aid:"0",scy:"auto",net:"ws",type:"none",host:$d,path:"/vmess",tls:$tls,sni:$sni}')
             echo "vmess://$(base64 -w0 <<<"$j")";;
   esac
 }
@@ -665,6 +668,7 @@ xray_show() {   # user
   rinci "ISP" "$(nama_isp)"
   rinci "Kuota" "$(qtxt "$q" "$used")"
   rinci "Port TLS" "443"
+  rinci "Port non-TLS" "80"
   [[ $p == trojan ]] && rinci "Password" "$s" || rinci "UUID" "$s"
   [[ $p == vmess ]] && { rinci "AlterId" "0"; rinci "Security" "auto"; }
   rinci "Network" "ws"
@@ -672,6 +676,8 @@ xray_show() {   # user
   rinci "Status" "$(db_get "$XDB" 2 "$1" 5)"
   garis_akun
   rinci "Link TLS" "$(xray_link "$p" "$1" "$s")"
+  garis_akun
+  rinci "Link non-TLS" "$(xray_link "$p" "$1" "$s" 80)"
   garis_akun
   masa_akun "$1" "$exp"
   kaki
@@ -683,10 +689,10 @@ pilih_proto() {   # pilih_proto <judul> <kata kerja>  -> $PROTO; kembali 3 bila 
   [[ -t 1 ]] && clear
   garis_akun "═"; printf '%*s%s%s%s\n' $(( ($(ui_w) - ${#1} - 2) / 2 )) "" "$o$B" "[ $1 ]" "$N"; garis_akun "═"
   garis_akun
-  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N" "$w" x "Kembali" "$N"
+  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N" "$w" 0 "Kembali" "$N" "$w" x "Exit" "$N"
   garis_akun
-  read -rp " ${G}Pilih tipe akun [1-3 atau x] :${N} " pc || return 3
-  case $pc in 1) PROTO=vmess;; 2) PROTO=vless;; 3) PROTO=trojan;; x|X|"") return 3;; *) err "Pilihan salah."; return 1;; esac
+  read -rp " ${G}Pilih tipe akun [1-3, 0 atau x] :${N} " pc || return 3
+  case $pc in 1) PROTO=vmess;; 2) PROTO=vless;; 3) PROTO=trojan;; 0|"") return 3;; x|X) return 4;; *) err "Pilihan salah."; return 1;; esac
 }
 xray_add() {
   local p g q
@@ -953,6 +959,7 @@ log_menu() {
     read -rp "$PILIH" c || return
     case $c in
       0) return;;
+      x|X) exit 0;;
       [1-7]) log_show "$c"; echo; pause;;
     esac
   done
@@ -1254,7 +1261,7 @@ sshws_proxy() {   # isi blok proxy ke sshws; koneksi baru dibatasi per IP asli (
 EOF
 }
 
-nginx_locations() {
+xray_locations() {   # /vless /vmess /trojan -> inbound Xray lokal (dipakai port 80 & 443)
   local pp name port
   for pp in vless:10001 vmess:10002 trojan:10003; do
     name=${pp%%:*}; port=${pp##*:}
@@ -1273,6 +1280,10 @@ nginx_locations() {
 
 EOF
   done
+}
+nginx_locations() {
+  xray_locations
+  echo
   # SSH: path /ssh-ws maupun path lain yang meminta upgrade websocket
   cat <<EOF
     location /ssh-ws {
@@ -1304,6 +1315,9 @@ EOF
     sed -i '1i limit_req_zone $binary_remote_addr zone=sshws:10m rate=20r/m;' "$NGINX_CONF"
     cat >> "$NGINX_CONF" <<EOF
     error_page 418 = @sshws;
+    # Xray WebSocket non-TLS (VLESS & Trojan tidak terenkripsi di port ini)
+$(xray_locations)
+
     location / {
         if (\$http_upgrade ~* websocket) { return 418; }
         return 301 https://\$host\$request_uri;
@@ -1668,9 +1682,10 @@ opsi() {   # opsi <tombol> <label> [tombol2 label2]  -> baris menu; nomor rata k
   if [[ -n ${3:-} ]]; then printf '%4s %-*s%4s %s\n' "($1)" "$w" "$2" "($3)" "$4"
   else printf '%4s %s\n' "($1)" "$2"; fi
 }
-kembali() {   # tombol kembali di tengah bawah
-  local t="(0) KEMBALI" c=""; [[ -n $N ]] && c=$R
-  printf '%*s%s%s%s\n' $(( ($(ui_w) + 2 - ${#t}) / 2 )) "" "$c" "$t" "$N"
+kembali() {   # tombol kembali & exit di tengah bawah
+  local c="" p; [[ -n $N ]] && c=$R
+  p=$(( ($(ui_w) + 2 - 30) / 2 ))
+  printf '%*s%s%*s%s%s%s\n' "$p" "" "(0) Kembali" 11 "" "$c" "(x) Exit" "$N"
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
   local p=${1:-0} w=${2:-10} f i col out=""
@@ -1849,7 +1864,7 @@ dashboard() {
     fi
     if [[ ${1:-} == menu ]]; then
       sekat "MENU"; menu_block
-      sekat; printf '%*s%s%*s%s\n' 4 "" "$R[ (9) REBOOT SERVER ]$N" $(( W - 39 )) "" "[ (0) EXIT ]"
+      sekat; printf '%*s%s%*s%s\n' 4 "" "$R[ (9) Reboot server ]$N" $(( W - 39 )) "" "[ (x) Exit ]"
     fi
   } | RATA=kiri bingkai "${BRAND:-TUNNEL MANAGER} - V$VERSION"
   kotak_kata
@@ -1902,7 +1917,7 @@ menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
   if [[ -n ${TG_TOKEN:-} ]]; then tg+=" (on)"; else tg+=" (off)"; fi
   if [[ ${MOTD:-on} == off ]]; then md+=" (off)"; else md+=" (on)"; fi
   local w=23 i; (( $(ui_w) >= 58 )) || w=17
-  local k=("AKUN SSH" "AKUN XRAY" "LAYANAN" "${tg^^}") n=("${md^^}" "BACKUP & RESTORE" "LOG" "NAMA USAHA")
+  local k=("Akun SSH" "Akun Xray" "Layanan" "$tg") n=("$md" "Backup & restore" "Log" "Nama usaha")
   for i in 0 1 2 3; do printf ' (%d) %-*s (%d) %s\n' $(( i + 1 )) "$w" "${k[i]}" $(( i + 5 )) "${n[i]}"; done
 }
 
@@ -2110,7 +2125,7 @@ svc_menu() {
     act=""
     case $c in
       1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
-      4) act=sync;;   5) act=fix;;   6) act=cert;;   7) act=domain;;   8) act=dropbear;;   9) act=torrent;;  10|w|W) act=watchdog;;  0) return;;
+      4) act=sync;;   5) act=fix;;   6) act=cert;;   7) act=domain;;   8) act=dropbear;;   9) act=torrent;;  10|w|W) act=watchdog;;  0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
     ( "svc_$act" )
@@ -2422,7 +2437,7 @@ backup_menu() {
     } | KAKI=1 bingkai "BACKUP & RESTORE"
     read -rp "$PILIH" c || return
     act=""
-    case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; esac
+    case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; x|X) exit 0;; esac
     [[ -z $act ]] && continue
     ( "backup_$act" )
     load_conf
@@ -2455,10 +2470,11 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
       5) act=del;; 6) act=view;; 7|b) act=trial;; 8) act=lock;; 9) act=unlock;;
-      10) act=extra;; 11|a) act=reset;; top) act=top;; 0) return;;
+      10) act=extra;; 11|a) act=reset;; top) act=top;; 0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
     local rc=0; ( "${p}_$act" ) || rc=$?
+    (( rc == 4 )) && exit 0   # x di layar pilih protokol
     (( rc == 3 )) || { echo; pause; }
   done
 }
@@ -2480,7 +2496,7 @@ main_menu() {
       7) log_menu;;
       8) nama_menu; echo; pause;;
       9) reboot_server; echo; pause;;
-      0) exit 0;;
+      0|x|X) exit 0;;
     esac
   done
 }
