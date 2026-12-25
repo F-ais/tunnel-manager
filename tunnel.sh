@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=3.8
+VERSION=3.9
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -759,6 +759,8 @@ ip_ringkas() {   # "a,b,c,..." -> jumlah IP + maksimal 5 alamat
              printf "%d alamat: %s%s\n", NF, s, (NF>5 ? ", +" NF-5 " lainnya" : "") }' <<<"$1"
 }
 _xray_check() {
+  kunci; xray_collect; buka   # ambil pemakaian terbaru dari Xray
+  local td
   [[ -f $XLOG ]] || { warn "Log Xray tidak ditemukan."; return; }
   local since found=0 local_only=0 p u s exp st q used n last ips
   since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
@@ -776,6 +778,8 @@ _xray_check() {
       END{print n+0, (l==""?"-":l), (list==""?"-":list)}' "$XLOG")
     [[ ${n:-0} -gt 0 ]] || continue
     found=1; printf " %-16s %-8s %-8s %s\n   IP: %s\n" "$u" "$p" "$n" "$last" "$(ip_ringkas "$ips")"
+    td=$(db_get "$USAGE" 1 "$(today):$u" 2 2>/dev/null)
+    printf "   Hari ini: %s\n   Kuota: %s\n" "$(hb "${td:-0}")" "$(qtxt "$(db_get "$XDB" 2 "$u" 6)" "$(db_get "$XDB" 2 "$u" 7)")"
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
