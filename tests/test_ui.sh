@@ -51,6 +51,7 @@ TG_TOKEN=""; MOTD=off
 assert_contains "menu Telegram: off" "$(echo 0 | telegram_menu 2>&1 | strip)" "TELEGRAM (off)"
 assert_contains "settings: dasbor login off" "$(echo 0 | settings_menu 2>&1 | strip)" "Login Dashboard (off)"
 
+assert_contains "halaman: judul sesuai pilihan" "$(JUDUL="DELETE ACCOUNT"; ssh_list | strip)" "[ DELETE ACCOUNT ]"
 # ---- menu harus berhenti saat input tertutup (bukan berputar tanpa henti) ----
 assert_terminates "submenu berhenti saat EOF"  submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"
 assert_terminates "settings_menu berhenti saat EOF" settings_menu
@@ -77,8 +78,9 @@ assert_eq "nomor 0 ditolak"      "$(pilih 0)" GAGAL
 assert_eq "nomor di luar daftar" "$(pilih 3)" GAGAL
 assert_eq "Enter = batal"        "$(pilih '')" GAGAL
 out=$(ssh_list | strip)
-assert_contains "daftar: bernomor"  "$out" "2  budi"
-assert_contains "daftar: sisa hari" "$out" "1 hari lagi"
+assert_contains "daftar: bernomor"  "$out" "2. budi"
+assert_contains "daftar: tanggal & sisa hari" "$out" "$(LC_ALL=C date -d "$IN1" '+%d %b') (1 day)"
+assert_contains "daftar: ringkasan" "$out" "Expiring:"
 assert_eq "daftar: muat 44 kolom" "$(maxlen <<<"$out")" 44
 assert_contains "daftar Xray: bernomor" "$(xray_list | strip)" "1. siti"
 # ---- pilihan menu berupa angka (huruf lama tetap diterima) ----
@@ -111,7 +113,7 @@ assert_contains "akun SSH: password"    "$out" "Password : rahasia"
 assert_contains "akun SSH: dropbear"    "$out" "Dropbear : 109, 143"
 assert_contains "akun SSH: port 443"    "$out" "Port 443 : vpn.contoh.com:443@andi:rahasia"
 assert_contains "akun SSH: port 80"     "$out" "Port 80 : vpn.contoh.com:80@andi:rahasia"
-assert_contains "akun SSH: tanpa batas" "$out" "Batas login : tanpa batas"
+assert_contains "akun SSH: tanpa batas" "$out" "Login Limit : unlimited"
 assert_not_contains "akun SSH: tanpa data ganda" "$out" "salin"
 assert_not_contains "info tanpa password: tanpa format cepat" "$(ssh_info andi "" "$FAR" 2 | strip)" "@andi:"
 ask_days <<<"30" >/dev/null 2>&1; assert_eq "warna D tidak tertimpa jumlah hari" "${D//[0-9]/}${HARI}" "${D//[0-9]/}30"
@@ -119,9 +121,9 @@ assert_not_contains "warna D bukan jumlah hari" "x$D" "x30"
 printf "vless|siti|U1|%s|active|0|0\n" "$FAR" > "$XDB"
 out=$(xray_show siti | strip | tr -s ' ')
 assert_contains "akun Xray: link utuh" "$out" "Link TLS : vless://U1@"
-assert_contains "akun Xray: kuota"     "$out" "tanpa batas"
+assert_contains "akun Xray: kuota"     "$out" "unlimited"
 echo "siti|xray|$(date -d '2030-01-02 03:04' +%s)" > "$TRIALDB"
-assert_contains "trial: jam habis sebenarnya" "$(xray_show siti | strip | tr -s ' ')" "Berlaku s/d : 2030-01-02 03:04"
+assert_contains "trial: jam habis sebenarnya" "$(xray_show siti | strip | tr -s ' ')" "Valid Until : 2030-01-02 03:04"
 printf "vmess|vina|U9|%s|active|0|0\n" "$FAR" > "$XDB"
 v80=$(xray_link vmess vina U9 80); v443=$(xray_link vmess vina U9)
 assert_eq "VMess 80: port & tanpa TLS" "$(base64 -d <<<"${v80#vmess://}" | jq -r '"\(.port)|\(.tls)|\(.sni)"')" "80||"
