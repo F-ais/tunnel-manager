@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.5
+VERSION=4.7
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -780,14 +780,17 @@ _xray_check() {
       if(ip!="" && !((u,ip) in seen)){seen[u,ip]=1; list[u]=list[u] (list[u]?",":"") ip}
     }
     END{for(u in n) print u, n[u], last[u], (list[u]==""?"-":list[u])}' "$XLOG")
-  printf " ${C}${B}%-16s %-8s %s${N}\n" USERNAME PROTOKOL TERAKHIR
+  # posisi kolom: layar lebar (60) atau sempit (44)
+  local k1 k2 g1 g2
+  if (( $(ui_w) >= 58 )); then k1=25 k2=17 g1=13 g2=4; else k1=17 k2=9 g1=8 g2=2; fi
+  printf " %s%-*s%-8s%*s%s\n" "$C$B" "$k1" USERNAME PROTOKOL $(( k2 + 8 )) TERAKHIR "$N"
   sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u || $st != active ]] && continue
     n=${JML[$u]:-0}; last=${AKHIR[$u]:-}; ips=${DAFTAR[$u]:--}
     [[ ${n:-0} -gt 0 ]] || continue
     found=1
-    printf " %s%-16s%s %-8s %s\n" "$C$B" "$u" "$N" "$(nama_proto "$p")" "$last"
+    printf " %s%-*s%s%-8s%*s\n" "$C$B" "$k1" "$u" "$N" "$(nama_proto "$p")" $(( k2 + 8 )) "$last"
     jip=0; [[ $ips == - ]] || { jip=${ips//[^,]/}; jip=$(( ${#jip} + 1 )); }
     td=$(db_get "$USAGE" 1 "$(today):$u" 2 2>/dev/null)
     q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7); q=${q:-0}; used=${used:-0}
@@ -797,13 +800,13 @@ _xray_check() {
       if (( (q - used) * 10 <= q )); then warna=$R; elif (( (q - used) * 4 <= q )); then warna=$Y; else warna=$G; fi
       sisa=$(hb $(( q > used ? q - used : 0 )))
     fi
-    if (( $(ui_w) >= 58 )); then
-      printf "  %sIP%s %s%3d%s | %sHari ini%s %s%10s%s | %sSisa%s %s%11s%s\n" \
-        "$D" "$N" "$Y" "$jip" "$N" "$D" "$N" "$C" "$(hb "${td:-0}")" "$N" "$D" "$N" "$warna" "$sisa" "$N"
-    else   # layar sempit: tanpa label "Hari ini" agar tidak terlipat
-      printf "  %sIP%s %s%3d%s | %s%10s%s | %sSisa%s %s%11s%s\n" \
-        "$D" "$N" "$Y" "$jip" "$N" "$C" "$(hb "${td:-0}")" "$N" "$D" "$N" "$warna" "$sisa" "$N"
-    fi
+    # jumlah IP: putih = normal, kuning = lebih dari 3, merah = melewati batas IP akun
+    local wip="" batas; batas=$(kv_get "$IPDB" "$u")
+    (( jip > 3 )) && wip=$Y
+    [[ $batas =~ ^[0-9]+$ ]] && (( jip > 10#$batas )) && wip=$R
+    local th=""; (( $(ui_w) >= 58 )) && th="Hari ini "   # layar sempit: tanpa label agar tidak terlipat
+    printf " %sIP%s %s%3d%s%*s%s%s%s%s%10s%s%*s%sSisa%s %s%11s%s\n" \
+      "$D" "$N" "$wip" "$jip" "$N" "$g1" "" "$D" "$th" "$N" "" "$(hb "${td:-0}")" "$N" "$g2" "" "$D" "$N" "$warna" "$sisa" "$N"
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
