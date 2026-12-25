@@ -112,13 +112,14 @@ tunnel cron       # dipanggil otomatis oleh cron (tidak perlu dijalankan manual)
 
 Dasbor di menu utama menampilkan:
 
-- **Bar penggunaan** CPU, RAM, dan Disk (hijau di bawah 70%, kuning di bawah 90%, merah di atasnya)
-- OS, domain, IP, uptime, dan sisa masa berlaku sertifikat TLS
-- Status layanan (hijau = aktif, merah = mati)
-- **Tabel akun** SSH dan Xray: total, aktif, terkunci, kuota habis, dan jumlah yang sedang online
-- **Trafik Xray** hari ini dan kemarin (riwayat 14 hari disimpan di `/etc/tunnel/traffic.db`)
-- **Bagian peringatan** yang hanya muncul saat perlu: sertifikat TLS hampir habis, layanan mati,
-  akun yang kadaluarsa dalam 3 hari, serta kuota Xray yang terpakai 90% atau sudah habis
+- **System Info:** nama usaha, RAM, CPU, disk, IP, sisa sertifikat TLS, umur backup, kecepatan saat ini,
+  OS, uptime, ISP, domain, RX/TX hari ini, serta trafik hari ini dan bulan ini (vnStat)
+- **Service Status:** ON/OFF tiap layanan
+- **Account List:** jumlah akun SSH, VLESS, VMess, dan Trojan
+- **Perhatian** (hanya saat perlu): sertifikat TLS hampir habis, layanan mati, disk hampir penuh,
+  backup otomatis macet, watchdog mati, atau server perlu reboot
+
+Nama ISP diambil dari `ipinfo.io` dan disimpan 7 hari. Menu **9) Reboot server** meminta ketikan `REBOOT`.
 
 ### Dasbor otomatis saat login
 
@@ -147,21 +148,21 @@ serta pengingat satu hari sebelum akun kadaluarsa.
 
 ### Info akun
 
-Menu **9) Info akun** di bagian SSH dan Xray menampilkan ulang detail akun. Untuk Xray, link
+Menu **6) Info akun** di bagian SSH dan Xray menampilkan ulang detail akun. Untuk Xray, link
 `vless://` / `vmess://` / `trojan://` ikut ditampilkan. Untuk SSH, password **tidak disimpan**
 sehingga tidak bisa ditampilkan; menu ini menawarkan pembuatan password baru (akun yang sedang
 dikunci tetap terkunci).
 
 ### Reset kredensial
 
-Menu **a) Reset kredensial** dipakai saat link atau password akun bocor:
+Menu **11) Reset kredensial** (Xray: **12**) dipakai saat link atau password akun bocor:
 
 - **Xray:** UUID/password diganti dalam satu langkah; link lama langsung berhenti berfungsi dan link baru ditampilkan.
 - **SSH:** password diganti dan sesi login akun yang sedang berjalan diputus. Akun yang terkunci tetap terkunci.
 
 ### Akun trial
 
-Menu **b) Akun trial** membuat akun percobaan hanya dengan memilih durasi (1 jam, 3 jam, atau 1 hari); nama
+Menu **7) Akun trial** membuat akun percobaan hanya dengan memilih durasi (1 jam, 3 jam, atau 1 hari); nama
 dibuat otomatis (`trial1234`). Akun SSH trial dibatasi 1 login, akun Xray trial berkuota 1 GB
 (ubah lewat variabel `TRIAL_QUOTA_GB` di bagian atas script). Cron menghapusnya begitu waktunya habis
 (keterlambatan maksimal 5 menit), dan di daftar akun ia ditandai `*`. Jika akun trial **diperpanjang**,
@@ -169,7 +170,7 @@ ia menjadi akun biasa dan tidak dihapus otomatis.
 
 ### Trafik per akun (Xray)
 
-Menu **c) Trafik akun** menampilkan tabel pemakaian per akun (hari ini, 7 hari terakhir, total) diurutkan dari
+Menu **8) Trafik akun** menampilkan tabel pemakaian per akun (hari ini, 7 hari terakhir, total) diurutkan dari
 yang terbesar, lalu riwayat 7 hari satu akun dalam bentuk bar. Data harian disimpan 14 hari di
 `/etc/tunnel/usage.db` dan ikut dibackup.
 
@@ -210,7 +211,7 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
 
 ### Watchdog, backup otomatis, uninstall
 
-- `tunnel watchdog on|off` (atau menu Layanan > `w`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- `tunnel watchdog on|off` (atau menu Layanan > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
 - Backup otomatis: menu Backup & restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
 - `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 

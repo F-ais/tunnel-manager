@@ -208,9 +208,9 @@ ask_user() {
   [[ $U =~ ^[a-z][a-z0-9_-]{2,15}$ ]] || { err "Username tidak valid (3-16 karakter, diawali huruf)."; return 1; }
 }
 ask_days() {
-  tanya "Aktif (hari)" D
-  [[ -n $D ]] || { batal; return 1; }
-  [[ $D =~ ^[0-9]+$ && $D -ge 1 && $D -le 3650 ]] || { err "Jumlah hari tidak valid."; return 1; }
+  tanya "Aktif (hari)" HARI
+  [[ -n $HARI ]] || { batal; return 1; }
+  [[ $HARI =~ ^[0-9]+$ && $HARI -ge 1 && $HARI -le 3650 ]] || { err "Jumlah hari tidak valid."; return 1; }
 }
 choose() {   # choose <file> <kolom-username> <fungsi-list>  -> $U; boleh ketik nomor atau username
   [[ -s $1 ]] || { warn "Belum ada akun."; return 1; }
@@ -272,7 +272,7 @@ kaki() {
   p=$(( ($(ui_w) + 2 - ${#k}) / 2 )); (( p > 0 )) || p=0
   garis_akun "═"; printf '%*s%s%s%s\n' "$p" "" "$h$B" "$k" "$N"; garis_akun "═"
 }
-rinci() { printf ' %s%-13s : %s%s\n' "$B" "$1" "$2" "$N"; }   # rinci <label> <isi>
+rinci() { local w=""; [[ -n $N ]] && w=$'\e[38;5;255m'; printf ' %s%-13s : %s%s\n' "$B$w" "$1" "$2" "$N"; }   # rinci <label> <isi>
 tanya() { local q; printf -v q ' %-14s : ' "$1"; read -rp "$q" "$2"; }   # tanya <label> <variabel>
 masa_akun() {   # masa_akun <user> <exp>  -> sisa hari & tanggal habis (merah)
   local n t
@@ -288,8 +288,6 @@ masa_berlaku() {   # masa_berlaku <user> <exp>  -> akun trial memakai jam habis 
   [[ -f $TRIALDB ]] && t=$(db_get "$TRIALDB" 1 "$1" 3)
   if [[ $t =~ ^[0-9]+$ ]]; then date -d "@$t" '+%F %H:%M (%Z)'; else echo "$2"; fi
 }
-kirim_mulai() { echo; echo " ${D}──── salin & kirim ────${N}"; }
-kirim_akhir() { echo " ${D}───────────────────────${N}"; }
 
 ssh_info() {  # user pass exp limit
   local host=${DOMAIN:-$(curl -s4 ifconfig.me)}
@@ -301,7 +299,7 @@ ssh_info() {  # user pass exp limit
   rinci "Domain" "$host"
   rinci "ISP" "$(nama_isp)"
   rinci "OpenSSH" "$(ssh_port)"
-  rinci "Dropbear" "${DB_PORTS[*]}"
+  local db="${DB_PORTS[*]}"; rinci "Dropbear" "${db// /, }"
   rinci "SSH WS" "80"
   rinci "SSL/TLS" "443"
   rinci "Path WS" "/ssh-ws"
@@ -316,28 +314,6 @@ ssh_info() {  # user pass exp limit
   garis_akun
   masa_akun "$1" "$3"
   kaki
-  [[ -n $2 ]] || return 0   # tanpa password (menu Info akun) tidak ada yang perlu dikirim
-  local maks=$4 ports="${DB_PORTS[*]}"
-  [[ $maks == 0 ]] && maks="tanpa batas"
-  kirim_mulai
-  echo "AKUN SSH${BRAND:+ - $BRAND}
-Host: $host
-Port OpenSSH: $(ssh_port)
-Port Dropbear: ${ports// /, }
-SSH WebSocket TLS: 443
-SSH WebSocket non-TLS: 80
-Path WebSocket: /ssh-ws
-Username: $1
-Password: $2
-Berlaku s/d: $(masa_berlaku "$1" "$3")
-Maks login: $maks
-
-Format cepat TLS (443):
-$host:443@$1:$2
-
-Format cepat non-TLS (80):
-$host:80@$1:$2"
-  kirim_akhir
 }
 
 ssh_add() {
@@ -350,7 +326,7 @@ ssh_add() {
   ask_days || return
   tanya "Login [$DEFAULT_LIMIT]" lim
   lim=${lim:-$DEFAULT_LIMIT}; [[ $lim =~ ^[0-9]+$ ]] || lim=$DEFAULT_LIMIT
-  exp=$(date -d "+$D days" +%F)
+  exp=$(date -d "+$HARI days" +%F)
   kunci
   if id "$u" &>/dev/null || db_has "$SSHDB" 1 "$u"; then err "User sudah ada."; return; fi
   useradd -M -s /usr/sbin/nologin -e "$exp" "$u" || { err "useradd gagal."; return; }
@@ -427,7 +403,7 @@ ssh_renew() {
   choose "$SSHDB" 1 ssh_list || return
   ask_days || return
   kunci_akun "$SSHDB" 1 || return
-  local exp; exp=$(new_exp "$(db_get "$SSHDB" 1 "$U" 2)" "$D")
+  local exp; exp=$(new_exp "$(db_get "$SSHDB" 1 "$U" 2)" "$HARI")
   chage -E "$exp" "$U"; usermod -U "$U"
   db_upd "$SSHDB" 1 "$U" 2 "$exp"; db_upd "$SSHDB" 1 "$U" 4 active
   trial_forget "$U"   # diperpanjang = menjadi akun biasa
@@ -699,22 +675,24 @@ xray_show() {   # user
   garis_akun
   masa_akun "$1" "$exp"
   kaki
-  local kuota="tanpa batas"
-  (( ${q:-0} > 0 )) && kuota=$(hb "$q")
-  kirim_mulai
-  echo "AKUN ${p^^}${BRAND:+ - $BRAND}
-Username: $1
-Berlaku s/d: $(masa_berlaku "$1" "$exp")
-Kuota: $kuota
-Link:"
-  xray_link "$p" "$1" "$s"
-  kirim_akhir
 }
 
+pilih_proto() {   # pilih_proto <judul> <kata kerja>  -> $PROTO; kembali 3 bila batal
+  local pc w="" o=""
+  [[ -n $N ]] && { w=$'\e[1;38;5;255m'; o=$'\e[38;5;215m'; }
+  [[ -t 1 ]] && clear
+  garis_akun "═"; printf '%*s%s%s%s\n' $(( ($(ui_w) - ${#1} - 2) / 2 )) "" "$o$B" "[ $1 ]" "$N"; garis_akun "═"
+  garis_akun
+  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N" "$w" x "Kembali" "$N"
+  garis_akun
+  read -rp " ${G}Pilih tipe akun [1-3 atau x] :${N} " pc || return 3
+  case $pc in 1) PROTO=vmess;; 2) PROTO=vless;; 3) PROTO=trojan;; x|X|"") return 3;; *) err "Pilihan salah."; return 1;; esac
+}
 xray_add() {
-  kepala "BUAT AKUN XRAY"; echo " [1] VLESS   [2] VMess   [3] Trojan"; echo
-  local pc p g q; tanya "Protokol" pc; [[ -n $pc ]] || { batal; return; }
-  case $pc in 1) p=vless;; 2) p=vmess;; 3) p=trojan;; *) err "Pilihan salah."; return;; esac
+  local p g q
+  pilih_proto "BUAT AKUN XRAY" "Buat akun" || return
+  p=$PROTO
+  kepala "BUAT AKUN ${p^^}"
   ask_user || return; local u=$U
   if db_has "$XDB" 2 "$u"; then err "User sudah ada."; return; fi
   ask_days || return
@@ -723,7 +701,7 @@ xray_add() {
   q=$(gb2b "$g")
   kunci
   if db_has "$XDB" 2 "$u"; then err "User sudah ada."; return; fi
-  local s exp; s=$(cat /proc/sys/kernel/random/uuid); exp=$(date -d "+$D days" +%F)
+  local s exp; s=$(cat /proc/sys/kernel/random/uuid); exp=$(date -d "+$HARI days" +%F)
   xray_client_add "$p" "$u" "$s" || return
   echo "$p|$u|$s|$exp|active|$q|0" >> "$XDB"
   evt "Akun Xray dibuat: $u ($p, exp $exp, kuota ${g}GB)"
@@ -814,7 +792,7 @@ xray_renew() {
   local p s st exp q used
   p=$(db_get "$XDB" 2 "$U" 1); s=$(db_get "$XDB" 2 "$U" 3); st=$(db_get "$XDB" 2 "$U" 5)
   q=$(db_get "$XDB" 2 "$U" 6); used=$(db_get "$XDB" 2 "$U" 7)
-  exp=$(new_exp "$(db_get "$XDB" 2 "$U" 4)" "$D")
+  exp=$(new_exp "$(db_get "$XDB" 2 "$U" 4)" "$HARI")
   db_upd "$XDB" 2 "$U" 4 "$exp"
   if (( ${q:-0} > 0 && ${used:-0} >= ${q:-0} )); then
     warn "Masa aktif diperpanjang, tetapi kuota habis. Atur kuota di menu 8 agar akun aktif."
@@ -1012,11 +990,9 @@ xray_reset() {   # UUID/password baru; link lama langsung mati
 }
 
 xray_trial() {
-  local pc p u s q tend exp
-  kepala "TRIAL AKUN XRAY"
-  echo " [1] VLESS   [2] VMess   [3] Trojan"
-  tanya "Protokol [1]" pc
-  case ${pc:-1} in 1) p=vless;; 2) p=vmess;; 3) p=trojan;; *) err "Pilihan salah."; return;; esac
+  local p u s q tend exp
+  pilih_proto "TRIAL AKUN XRAY" "Trial akun" || return
+  p=$PROTO
   trial_pick || return
   kunci
   u=$(trial_name); s=$(cat /proc/sys/kernel/random/uuid); q=$(gb2b "$TRIAL_QUOTA_GB")
@@ -2463,24 +2439,27 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
     opsi 1 "Buat akun"      5 "Hapus akun"
     opsi 2 "Daftar akun"    6 "Info akun"
     opsi 3 "Cek user login" 7 "Akun trial"
-    opsi 4 "Perpanjang"
+    local k=8   # nomor awal bagian keamanan; di Xray, 8 dipakai Trafik akun
+    if [[ -n $lc ]]; then k=9; opsi 4 "Perpanjang" 8 "$lc"; else opsi 4 "Perpanjang"; fi
     sekat "KEAMANAN & PENGATURAN"
-    opsi 8 "Kunci akun"     10 "$l8"
-    opsi 9 "Buka kunci"     11 "Reset kredensial"
-    if [[ -n $lc ]]; then opsi 12 "$lc"; fi
+    opsi $k        "Kunci akun" $(( k + 2 )) "$l8"
+    opsi $(( k + 1 )) "Buka kunci" $(( k + 3 )) "Reset kredensial"
     sekat
     kembali
     } | KAKI=1 bingkai "$t"
     read -rp "$PILIH" c || return; c=${c,,}
     act=""
+    if [[ -n $lc ]]; then
+      case $c in 8|c) c=top;; 9) c=8;; 10) c=9;; 11) c=10;; 12) c=11;; esac
+    fi
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
       5) act=del;; 6) act=view;; 7|b) act=trial;; 8) act=lock;; 9) act=unlock;;
-      10) act=extra;; 11|a) act=reset;; 12|c) [[ -n $lc ]] && act=top;; 0) return;;
+      10) act=extra;; 11|a) act=reset;; top) act=top;; 0) return;;
     esac
     [[ -z $act ]] && continue
-    ( "${p}_$act" )
-    echo; pause
+    local rc=0; ( "${p}_$act" ) || rc=$?
+    (( rc == 3 )) || { echo; pause; }
   done
 }
 

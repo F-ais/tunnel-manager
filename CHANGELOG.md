@@ -12,6 +12,29 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.6]
+
+### Diubah
+- Tampilan baru: garis bergradasi, dasbor dua kolom (System Info, Service Status, Account List), submenu berkelompok.
+- Nomor submenu akun: Hapus 5, Info 6, Trial 7, Kunci 8, Buka kunci 9, Batas login/kuota 10, Reset 11. Khusus Xray: Trafik akun 8, Kunci 9, Buka kunci 10, Kuota 11, Reset 12.
+- Nomor menu Layanan: Sinkron 4, Perbaiki Xray 5, TLS 6, Domain 7, Dropbear 8, Anti-torrent 9 (ditulis "Antitorrent").
+- Pilihan lain ditulis `[1]`.
+- Pilihan protokol Xray jadi daftar ke bawah; urutan 1 VMess, 2 VLESS, 3 Trojan, x kembali.
+- Layar buat akun, trial, dan info akun memakai format baru; link dan payload tidak dilipat.
+
+### Ditambahkan
+- Info ISP, RX, TX, dan kecepatan saat ini di dasbor.
+- Menu 9: reboot server, dengan konfirmasi.
+- Peringatan disk hampir penuh dan server perlu reboot.
+
+### Diperbaiki
+- Jumlah hari yang diketik tidak lagi menimpa warna teks (angka nyasar di depan garis).
+
+### Dihapus
+- Blok teks "salin & kirim" di layar akun.
+- Peringatan akun akan kadaluarsa dan kuota di dasbor (notifikasi Telegram tidak berubah).
+- Baris port, jam server, dan tabel akun di dasbor.
+
 ## [3.5]
 
 ### Diubah
