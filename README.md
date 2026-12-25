@@ -112,20 +112,21 @@ tunnel cron       # dipanggil otomatis oleh cron (tidak perlu dijalankan manual)
 
 Dasbor di menu utama menampilkan:
 
-- **System Info:** nama usaha, RAM, CPU, disk, IP, sisa sertifikat TLS, umur backup, kecepatan saat ini,
-  OS, uptime, ISP, domain, RX/TX hari ini, serta trafik hari ini dan bulan ini (vnStat)
+- **System Info:** nama usaha, RAM, CPU, disk, IP, sisa sertifikat TLS, OS, uptime, ISP, domain,
+  serta trafik server hari ini dan bulan ini (vnStat)
 - **Service Status:** ON/OFF tiap layanan
-- **Account List:** jumlah akun SSH, VLESS, VMess, dan Trojan
-- **Perhatian** (hanya saat perlu): sertifikat TLS hampir habis, layanan mati, disk hampir penuh,
-  backup otomatis macet, watchdog mati, atau server perlu reboot
+- **Account List:** jumlah akun SSH dan Xray beserta jumlah yang online
+- **Warning** (hanya saat perlu): sertifikat TLS hampir habis, layanan mati, disk hampir penuh,
+  akun habis dalam 3 hari, backup belum ada / lebih dari 7 hari / otomatis macet,
+  watchdog mati, atau server perlu reboot
 
-Nama ISP diambil dari `ipinfo.io` dan disimpan 7 hari. Menu **9) Reboot server** meminta ketikan `REBOOT`.
+Nama ISP diambil dari `ipinfo.io` dan disimpan 7 hari. Menu **7) Reboot Server** meminta ketikan `REBOOT`.
 
 ### Dasbor otomatis saat login
 
 Setelah instalasi, dasbor langsung tampil setiap kali Anda login sebagai root lewat SSH
 (hanya sesi interaktif; `scp`/`sftp` dan akun tunnel tidak terpengaruh). Untuk mematikannya,
-gunakan menu **5) Dasbor saat login** atau perintah `tunnel motd off`. Skrip pemicunya ada di
+gunakan menu **6) Settings > Login Dashboard** atau perintah `tunnel motd off`. Skrip pemicunya ada di
 `/etc/profile.d/tunnel-motd.sh`.
 
 Tampilan menyesuaikan lebar terminal: ringkas (42 kolom) untuk HP portrait, dan lebih lebar
@@ -133,7 +134,7 @@ untuk layar landscape atau PC (64 kolom ke atas).
 
 ### Telegram
 
-Menu **4) Notifikasi Telegram**: buat bot lewat `@BotFather`, kirim satu pesan ke bot
+Menu **6) Settings > Telegram**: buat bot lewat `@BotFather`, kirim satu pesan ke bot
 tersebut, lalu masukkan token dan chat ID. Notifikasi dikirim saat akun dibuat,
 diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login terlampaui,
 serta pengingat satu hari sebelum akun kadaluarsa.
@@ -151,21 +152,21 @@ Semua akun Xray juga bisa dipakai di port **80** (WebSocket tanpa TLS); linknya 
 
 ### Info akun
 
-Menu **6) Info akun** di bagian SSH dan Xray menampilkan ulang detail akun. Untuk Xray, link
+Menu **6) Info** di bagian SSH dan Xray menampilkan ulang detail akun. Untuk Xray, link
 `vless://` / `vmess://` / `trojan://` ikut ditampilkan. Untuk SSH, password **tidak disimpan**
 sehingga tidak bisa ditampilkan; menu ini menawarkan pembuatan password baru (akun yang sedang
 dikunci tetap terkunci).
 
 ### Reset kredensial
 
-Menu **11) Reset kredensial** (Xray: **12**) dipakai saat link atau password akun bocor:
+Menu **11) Reset Credential** (Xray: **12**) dipakai saat link atau password akun bocor:
 
 - **Xray:** UUID/password diganti dalam satu langkah; link lama langsung berhenti berfungsi dan link baru ditampilkan.
 - **SSH:** password diganti dan sesi login akun yang sedang berjalan diputus. Akun yang terkunci tetap terkunci.
 
 ### Akun trial
 
-Menu **7) Akun trial** membuat akun percobaan hanya dengan memilih durasi (1 jam, 3 jam, atau 1 hari); nama
+Menu **7) Trial** membuat akun percobaan hanya dengan memilih durasi (1 jam, 3 jam, atau 1 hari); nama
 dibuat otomatis (`trial1234`). Akun SSH trial dibatasi 1 login, akun Xray trial berkuota 1 GB
 (ubah lewat variabel `TRIAL_QUOTA_GB` di bagian atas script). Cron menghapusnya begitu waktunya habis
 (keterlambatan maksimal 5 menit), dan di daftar akun ia ditandai `*`. Jika akun trial **diperpanjang**,
@@ -173,19 +174,19 @@ ia menjadi akun biasa dan tidak dihapus otomatis.
 
 ### Trafik per akun (Xray)
 
-Menu **8) Trafik akun** menampilkan tabel pemakaian per akun (hari ini, 7 hari terakhir, total) diurutkan dari
+Menu **8) Traffic** menampilkan tabel pemakaian per akun (hari ini, 7 hari terakhir, total) diurutkan dari
 yang terbesar, lalu riwayat 7 hari satu akun dalam bentuk bar. Data harian disimpan 14 hari di
 `/etc/tunnel/usage.db` dan ikut dibackup.
 
 ### Blokir torrent (Xray)
 
-Menu **Layanan > Anti-torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
+Menu **Services > Anti-Torrent** mengaktifkan sniffing pada inbound Xray dan aturan routing yang memblokir
 protokol BitTorrent, supaya server tidak bermasalah dengan penyedia VPS karena keluhan abuse.
 Aktif secara default pada instalasi baru dan upgrade (bisa dimatikan). Pemblokiran bersifat
 *best effort*: torrent yang terenkripsi penuh atau lewat port acak kadang lolos deteksi, dan **akun SSH tidak
 terpengaruh**.
 
-### Menu Layanan
+### Menu Services
 
 | Menu | Fungsi |
 |---|---|
@@ -201,7 +202,7 @@ Setelah mengganti domain, UUID/password akun tetap sama tetapi **link harus diba
 
 ### Backup & restore
 
-Menu **6) Backup & restore** menyimpan ke `/root/tunnel-backup/` (10 backup terbaru dipertahankan):
+Menu **4) Backup & Restore** menyimpan ke `/root/tunnel-backup/` (10 backup terbaru dipertahankan):
 database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengaturan Telegram.
 
 - **Buat backup**: isi passphrase untuk enkripsi AES-256 (sangat disarankan). Pengiriman ke Telegram
@@ -214,8 +215,8 @@ database akun SSH dan Xray, hash password akun SSH, riwayat trafik, dan pengatur
 
 ### Watchdog, backup otomatis, uninstall
 
-- `tunnel watchdog on|off` (atau menu Layanan > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
-- Backup otomatis: menu Backup & restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
+- `tunnel watchdog on|off` (atau menu Services > `10`). Matikan dulu bila ingin menghentikan layanan dengan sengaja.
+- Backup otomatis: menu Backup & Restore > 4. Passphrase disimpan di `/etc/tunnel/backup.pass` (hanya root).
 - `tunnel uninstall`: melepas Tunnel Manager. Paket, Nginx, OpenSSH, fail2ban, dan folder backup dipertahankan.
 
 ## Cara kerja singkat
@@ -291,7 +292,7 @@ salah dengan klien SSH, lalu menguji filter dan jail fail2ban terhadap log yang 
 
 ## Pemecahan masalah
 
-**Xray mati setelah install / upgrade.** Jalankan `tunnel fix` (atau menu Layanan → Perbaiki Xray). Perintah ini memperbaiki
+**Xray mati setelah install / upgrade.** Jalankan `tunnel fix` (atau menu Services → Fix Xray). Perintah ini memperbaiki
 izin log/config, memvalidasi konfigurasi, me-restart, dan menampilkan log bila masih gagal. Log lengkap:
 `journalctl -u xray -n 50 --no-pager`. Penyebab yang pernah ditemukan: log dimiliki user yang salah
 (layanan berjalan sebagai user `xray`, bukan `nobody`) dan berkas konfigurasi sementara tanpa ekstensi `.json`.

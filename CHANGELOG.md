@@ -12,6 +12,22 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.9]
+
+### Diubah
+- Menu utama: SSH Account, Xray Account, Services, Backup & Restore, Logs, Settings; Reboot Server pindah ke nomor 7.
+- Telegram, Login Dashboard, dan Business Name digabung ke menu Settings.
+- Label menu memakai bahasa Inggris; penjelasan tetap bahasa Indonesia.
+- Dasbor: SPEED, RX, TX, BACKUP, dan kotak kalimat penyemangat dihapus.
+- Dasbor: ACCOUNT LIST menampilkan total akun SSH dan Xray beserta jumlah online.
+- Umur backup terakhir tampil di menu Backup & Restore.
+
+### Ditambah
+- WARNING: akun yang habis dalam 3 hari, serta backup belum ada atau lebih dari 7 hari.
+
+### Diperbaiki
+- Pesan kuota habis di akun Xray menunjuk ke nomor menu yang salah.
+
 ## [4.8]
 
 ### Diubah
