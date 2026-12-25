@@ -925,7 +925,9 @@ log_menu() {
     opsi 1 "Xray error"     5 "Proxy SSH-WS"
     opsi 2 "Xray access"    6 "Fail2ban"
     opsi 3 "Nginx error"    7 "Log script"
-    opsi 4 "SSH & Dropbear" 0 "Kembali"
+    opsi 4 "SSH & Dropbear"
+    sekat
+    kembali
     } | KAKI=1 bingkai "LOG (40 baris terakhir)"
     read -rp "$PILIH" c || return
     case $c in
@@ -1638,15 +1640,17 @@ bingkai() {   # isi dari stdin; bingkai [judul]  -> bagian dipisah garis bergrad
   garis_g "═" "$L"
   if [[ ${KAKI:-} == 1 ]]; then
     local k="SCRIPT BY ${BRAND:-TUNNEL MANAGER}"
-    garis_g "═" "$L"; printf '%*s%s%s%s\n' $(( (L - ${#k}) / 2 )) "" "$hijau$B" "$k" "$N"; garis_g "═" "$L"
+    garis_g "═" "$L"; printf '%*s%s%s%s\n' $(( (L - ${#k}) / 2 )) "" "$hijau$B" "$k" "$N"; garis_g "═" "$L"; echo
   fi
 }
-opsi() {   # opsi <tombol> <label> [tombol2 label2] [lebar-kolom-1] [lebar-tombol-2]  -> baris menu
-  local w=${5:-19} a="($1)" b=""
-  [[ -n ${3:-} ]] && b="($3)"
-  printf " %4s %-*s" "$a" "$w" "$2"
-  [[ -n $b ]] && printf " %4s %s" "$b" "${4:-}"
-  echo
+opsi() {   # opsi <tombol> <label> [tombol2 label2]  -> baris menu; nomor rata kanan, kolom kanan tetap
+  local w=23; (( $(ui_w) >= 58 )) || w=17
+  if [[ -n ${3:-} ]]; then printf '%4s %-*s%4s %s\n' "($1)" "$w" "$2" "($3)" "$4"
+  else printf '%4s %s\n' "($1)" "$2"; fi
+}
+kembali() {   # tombol kembali di tengah bawah
+  local t="(0) KEMBALI" c=""; [[ -n $N ]] && c=$R
+  printf '%*s%s%s%s\n' $(( ($(ui_w) + 2 - ${#t}) / 2 )) "" "$c" "$t" "$N"
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
   local p=${1:-0} w=${2:-10} f i col out=""
@@ -2072,21 +2076,21 @@ svc_menu() {
     clear
     {
     sekat "KELOLA LAYANAN"
-    opsi 1 "Status layanan" 6  "Sinkron Xray" 14 2
-    opsi 2 "Restart semua"  8  "Perbaiki Xray" 14 2
+    opsi 1 "Status layanan" 4 "Sinkron Xray"
+    opsi 2 "Restart semua"  5 "Perbaiki Xray"
     opsi 3 "Restart satu"
     sekat "PENGATURAN"
-    opsi 4 "Perpanjang TLS" 7  "Antitorrent ($(torrent_state))" 14 2
-    opsi 5 "Ganti domain"   10 "Watchdog (${WATCHDOG:-on})" 14 2
-    opsi 9 "Port Dropbear"
+    opsi 6 "Perpanjang TLS" 9  "Antitorrent ($(torrent_state))"
+    opsi 7 "Ganti domain"   10 "Watchdog (${WATCHDOG:-on})"
+    opsi 8 "Port Dropbear"
     sekat
-    opsi 0 "Kembali"
+    kembali
     } | KAKI=1 bingkai "LAYANAN"
     read -rp "$PILIH" c || return
     act=""
     case $c in
       1) act=status;; 2) act=restart_all;; 3) act=restart_one;;
-      4) act=cert;;   5) act=domain;;      6) act=sync;;  7) act=torrent;;  8) act=fix;;  9) act=dropbear;;  10|w|W) act=watchdog;;  0) return;;
+      4) act=sync;;   5) act=fix;;   6) act=cert;;   7) act=domain;;   8) act=dropbear;;   9) act=torrent;;  10|w|W) act=watchdog;;  0) return;;
     esac
     [[ -z $act ]] && continue
     ( "svc_$act" )
@@ -2394,7 +2398,7 @@ backup_menu() {
     opsi 3 "Restore dari backup"
     opsi 4 "Backup otomatis (${AUTOBACKUP:-off})"
     sekat
-    opsi 0 "Kembali"
+    kembali
     } | KAKI=1 bingkai "BACKUP & RESTORE"
     read -rp "$PILIH" c || return
     act=""
@@ -2412,23 +2416,23 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
     clear
     {
     sekat "KELOLA AKUN"
-    opsi 1 "Buat akun"      7  "Hapus akun" 15 2
-    opsi 2 "Daftar akun"    9  "Info akun" 15 2
-    opsi 3 "Cek user login" 11 "Akun trial" 15 2
+    opsi 1 "Buat akun"      5 "Hapus akun"
+    opsi 2 "Daftar akun"    6 "Info akun"
+    opsi 3 "Cek user login" 7 "Akun trial"
     opsi 4 "Perpanjang"
     sekat "KEAMANAN & PENGATURAN"
-    opsi 5 "Kunci akun"     8  "$l8" 15 2
-    opsi 6 "Buka kunci"     10 "Reset kredensial" 15 2
+    opsi 8 "Kunci akun"     10 "$l8"
+    opsi 9 "Buka kunci"     11 "Reset kredensial"
     if [[ -n $lc ]]; then opsi 12 "$lc"; fi
     sekat
-    opsi 0 "Kembali"
+    kembali
     } | KAKI=1 bingkai "$t"
     read -rp "$PILIH" c || return; c=${c,,}
     act=""
     case $c in
       1) act=add;; 2) act=list;; 3) act=check;; 4) act=renew;;
-      5) act=lock;; 6) act=unlock;; 7) act=del;; 8) act=extra;; 9) act=view;;
-      10|a) act=reset;; 11|b) act=trial;; 12|c) [[ -n $lc ]] && act=top;; 0) return;;
+      5) act=del;; 6) act=view;; 7|b) act=trial;; 8) act=lock;; 9) act=unlock;;
+      10) act=extra;; 11|a) act=reset;; 12|c) [[ -n $lc ]] && act=top;; 0) return;;
     esac
     [[ -z $act ]] && continue
     ( "${p}_$act" )
