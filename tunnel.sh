@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.12
+VERSION=4.14
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -156,7 +156,9 @@ telegram_menu() {
     } | bingkai "TELEGRAM ($st)"
     read -rp "$PILIH" c || return
     case $c in
-      [1-4]) ( tg_setup "$c" ); load_conf; echo; pause;;
+      [1-4]) clear
+             case $c in 1) kepala "SET TOKEN & CHAT ID";; 2) kepala "SEND TEST";; 3) kepala "DISABLE TELEGRAM";; esac
+             ( tg_setup "$c" ); load_conf; echo; pause;;
       0) return;;
       x|X) exit 0;;
     esac
@@ -235,7 +237,7 @@ choose() {   # choose <file> <kolom-username> <fungsi-list>  -> $U; boleh ketik 
   mapfile -t nama < <(awk -F'|' -v c="$2" '$1!=""{print $c}' "$1")
   "$3"; echo
   read -rp " ${C}❯${N} No/Username (Enter = batal): " U
-  [[ -n $U ]] || return 1
+  [[ -n $U ]] || return 3
   # username selalu diawali huruf, jadi angka pasti berarti nomor urut
   if [[ $U =~ ^[0-9]{1,6}$ ]]; then
     (( 10#$U >= 1 && 10#$U <= ${#nama[@]} )) || { err "Nomor tidak ada di daftar."; return 1; }
@@ -253,10 +255,24 @@ sisa_hari() {   # sisa_hari <tanggal-exp>  -> "03 Feb (40 days)" berwarna (merah
   echo "$w$t ($ket)$N"
 }
 ringkas_akun() {   # ringkas_akun <file> <kolom-user> <kolom-exp> <kolom-status> <total>
-  local l
-  l=$(awk -F'|' -v c="$4" 'NF && $c=="locked"{n++} END{print n+0}' "$1")
+  local l e w=43 a b c p1 p2 we="" wl=""
+  (( $(ui_w) >= 58 )) && w=59
+  l=$(awk -F'|' -v c="$4" 'NF && $c=="locked"{n++} END{print n+0}' "$1"); e=$(exp_count "$1" "$2" "$3")
+  (( e )) && we=$Y; (( l )) && wl=$R
+  a="Total: $5"; b="Expiring: $e"; c="Locked: $l"
+  p1=$(( (w - ${#b}) / 2 - ${#a} )); (( p1 > 0 )) || p1=1
+  p2=$(( w - ${#a} - p1 - ${#b} - ${#c} )); (( p2 > 0 )) || p2=1
   sekat
-  echo " Total: $5     Expiring: $(exp_count "$1" "$2" "$3")     Locked: $l"
+  printf ' %s%*s%s%s%s%*s%s%s%s\n' "$a" "$p1" "" "$we" "$b" "${we:+$N}" "$p2" "" "$wl" "$c" "${wl:+$N}"
+}
+ringkas_renew() {   # ringkas_renew <user> <hari> <exp-lama> <exp-baru>  -> kartu untuk pelanggan
+  local satuan=Days; (( $2 == 1 )) && satuan=Day
+  kepala "RENEW SUCCESS"
+  rinci "Username" "$1"
+  rinci "Added" "$2 $satuan"
+  rinci "Old Expiry" "$(LC_ALL=C date -d "$3" '+%d %b, %Y')"
+  rinci "New Expiry" "$(LC_ALL=C date -d "$4" '+%d %b, %Y')"
+  kaki
 }
 status_warna() {   # status_warna <status>
   local c=$Y
@@ -401,7 +417,7 @@ _ssh_list() {
   done < "$SSHDB"
   (( no )) && ringkas_akun "$SSHDB" 1 2 4 "$no"
 }
-ssh_list() { _ssh_list "$@" | bingkai "SSH ACCOUNT LIST"; }
+ssh_list() { _ssh_list "$@" | bingkai "${JUDUL:-SSH ACCOUNT LIST}"; }
 
 _ssh_check() {
   local found=0 u exp lim st pids n ips pid pp ip filter p
@@ -461,11 +477,11 @@ ssh_renew() {
   choose "$SSHDB" 1 ssh_list || return
   ask_days || return
   kunci_akun "$SSHDB" 1 || return
-  local exp; exp=$(new_exp "$(db_get "$SSHDB" 1 "$U" 2)" "$HARI")
+  local exp lama; lama=$(db_get "$SSHDB" 1 "$U" 2); exp=$(new_exp "$lama" "$HARI")
   chage -E "$exp" "$U"; usermod -U "$U"
   db_upd "$SSHDB" 1 "$U" 2 "$exp"; db_upd "$SSHDB" 1 "$U" 4 active
   trial_forget "$U"   # diperpanjang = menjadi akun biasa
-  evt "Akun SSH diperpanjang: $U sampai $exp"; msg "Akun $U diperpanjang sampai $exp."
+  evt "Akun SSH diperpanjang: $U sampai $exp"; ringkas_renew "$U" "$HARI" "$lama" "$exp"
 }
 
 ssh_extra() {   # ubah batas login bersamaan
@@ -800,7 +816,7 @@ _xray_list() {
   done < "$XDB"
   (( no )) && ringkas_akun "$XDB" 2 4 5 "$no"
 }
-xray_list() { _xray_list "$@" | bingkai "XRAY ACCOUNT LIST"; }
+xray_list() { _xray_list "$@" | bingkai "${JUDUL:-XRAY ACCOUNT LIST}"; }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
 # IP asli tersedia karena Nginx meneruskan X-Forwarded-For dan Xray membacanya.
@@ -904,19 +920,20 @@ xray_renew() {
   choose "$XDB" 2 xray_list || return
   ask_days || return
   kunci_akun "$XDB" 2 || return
-  local p s st exp q used
+  local p s st exp q used lama habis=0
   p=$(db_get "$XDB" 2 "$U" 1); s=$(db_get "$XDB" 2 "$U" 3); st=$(db_get "$XDB" 2 "$U" 5)
   q=$(db_get "$XDB" 2 "$U" 6); used=$(db_get "$XDB" 2 "$U" 7)
-  exp=$(new_exp "$(db_get "$XDB" 2 "$U" 4)" "$HARI")
+  lama=$(db_get "$XDB" 2 "$U" 4); exp=$(new_exp "$lama" "$HARI")
   db_upd "$XDB" 2 "$U" 4 "$exp"
   if (( ${q:-0} > 0 && ${used:-0} >= ${q:-0} )); then
-    warn "Masa aktif diperpanjang, tetapi kuota habis. Atur lewat menu Set Quota agar akun aktif."
+    habis=1
   elif [[ $st != active ]]; then
     xray_client_add "$p" "$U" "$s" || return
     db_upd "$XDB" 2 "$U" 5 active
   fi
   trial_forget "$U"   # diperpanjang = menjadi akun biasa
-  evt "Akun Xray diperpanjang: $U sampai $exp"; msg "Akun $U diperpanjang sampai $exp."
+  evt "Akun Xray diperpanjang: $U sampai $exp"; ringkas_renew "$U" "$HARI" "$lama" "$exp"
+  if (( habis )); then warn "Masa aktif diperpanjang, tetapi kuota habis. Atur lewat menu Set Quota agar akun aktif."; fi
 }
 
 xray_extra() {   # atur kuota
@@ -1069,7 +1086,9 @@ log_menu() {
     case $c in
       0) return;;
       x|X) exit 0;;
-      [1-7]) log_show "$c"; echo; pause;;
+      [1-7]) clear
+             local nama=("XRAY ERROR" "XRAY ACCESS" "NGINX ERROR" "SSH & DROPBEAR" "SSH-WS PROXY" "FAIL2BAN" "SCRIPT LOG")
+             kepala "${nama[c-1]}"; log_show "$c"; echo; pause;;
     esac
   done
 }
@@ -2244,6 +2263,14 @@ settings_menu() {
       0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
+    clear
+    case $act in
+      svc_status) ;;
+      svc_restart_all) kepala "RESTART ALL";; svc_restart_one) kepala "RESTART ONE";;
+      svc_sync) kepala "SYNC XRAY";; svc_fix) kepala "FIX XRAY";; svc_watchdog) kepala "WATCHDOG";;
+      svc_domain) kepala "CHANGE DOMAIN";; svc_cert) kepala "RENEW TLS";; svc_dropbear) kepala "DROPBEAR PORT";;
+      svc_torrent) kepala "ANTI-TORRENT";; motd_toggle) kepala "LOGIN DASHBOARD";; nama_menu) kepala "BUSINESS NAME";;
+    esac
     ( "$act" )
     load_conf
     echo; pause
@@ -2324,7 +2351,7 @@ _backup_list() {
   echo "Folder: $BACKUP_DIR"
   ( cd "$BACKUP_DIR" && ls -lht --time-style=long-iso | awk 'NR>1{printf "  %-6s %s %s  %s\n",$5,$6,$7,$8}' )
 }
-backup_list() { _backup_list "$@" | bingkai "BACKUP LIST"; }
+backup_list() { _backup_list "$@" | bingkai "${JUDUL:-BACKUP LIST}"; }
 
 _conf_val() {   # _conf_val <file> <kunci>  -> nilai (hanya karakter aman, tanpa eksekusi)
   local v; v=$(awk -v k="$2" -F= '$1==k{print substr($0,index($0,"=")+1); exit}' "$1" 2>/dev/null)
@@ -2557,7 +2584,10 @@ backup_menu() {
     act=""
     case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; x|X) exit 0;; esac
     [[ -z $act ]] && continue
-    ( "backup_$act" )
+    clear
+    local j=""
+    case $act in create) kepala "CREATE BACKUP";; auto) kepala "AUTO BACKUP";; restore) j="RESTORE BACKUP";; esac
+    ( JUDUL=$j; "backup_$act" )
     load_conf
     echo; pause
   done
@@ -2591,8 +2621,14 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
       10) act=extra;; 11|a) act=reset;; top) act=top;; 0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
-    case $act in list|check|top) clear;; esac   # hasil tampil di halaman sendiri, tanpa submenu di atasnya
-    local rc=0; ( "${p}_$act" ) || rc=$?
+    local j=""   # judul halaman untuk aksi yang diawali daftar akun
+    case $act in
+      renew) j="RENEW ACCOUNT";; del) j="DELETE ACCOUNT";; view) j="INFO ACCOUNT";;
+      lock) j="LOCK ACCOUNT";; unlock) j="UNLOCK ACCOUNT";; reset) j="RESET CREDENTIAL";;
+      extra) j=${l8^^};;
+    esac
+    clear   # tiap pilihan tampil di halaman sendiri
+    local rc=0; ( JUDUL=$j; "${p}_$act" ) || rc=$?
     (( rc == 4 )) && exit 0   # x di layar pilih protokol
     (( rc == 3 )) || { echo; pause; }
   done

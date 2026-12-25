@@ -12,6 +12,41 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.14]
+
+### Diubah
+- Total, Expiring, dan Locked disebar mengikuti lebar daftar akun.
+
+### Ditambah
+- Ringkasan setelah Renew (tanggal lama dan baru) untuk dikirim ke pelanggan.
+
+## [4.13]
+
+### Diubah
+- Setiap pilihan di submenu tampil di halaman baru dengan judulnya sendiri.
+- Enter kosong saat memilih akun langsung kembali ke submenu.
+
+## [4.12]
+
+### Diubah
+- Daftar akun SSH dan Xray menampilkan tanggal habis beserta sisa hari.
+- Baris ringkasan Total, Expiring, dan Locked di bawah daftar akun.
+
+### Diperbaiki
+- "1 days" menjadi "1 day".
+
+## [4.11]
+
+### Diubah
+- Back dan Exit di submenu sejajar dengan baris bawah menu utama; Exit berwarna merah.
+- Kotak "SCRIPT BY" hanya tampil di layar info akun.
+- Daftar akun SSH: 2 baris per akun, seperti Xray.
+- Cek user login SSH mengikuti gaya Xray; IP tampil hanya bila lebih dari 3 sesi atau melewati batas.
+- Label layar memakai bahasa Inggris; penjelasan tetap bahasa Indonesia.
+
+### Ditambah
+- WARNING bila layanan fail2ban mati.
+
 ## [4.10]
 
 ### Diubah
