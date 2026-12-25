@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=3.9
+VERSION=4.5
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -746,7 +746,7 @@ _xray_list() {
     if is_trial "$u"; then st+="*"; any=1; fi
     printf " %s%3d%s  %-16s  %s\n" "$C$B" "$no" "$N" "$u" "$(status_warna "$st")"
     echo "      $exp · $(sisa_hari "$exp")"
-    echo "      ${D}$p · $(qtxt "$q" "$used")${N}"
+    echo "      ${D}$(nama_proto "$p") · $(qtxt "$q" "$used")${N}"
   done < "$XDB"
   if (( any )); then sekat; echo " * = akun trial"; fi
 }
@@ -754,32 +754,56 @@ xray_list() { _xray_list "$@" | bingkai "DAFTAR AKUN XRAY"; }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
 # IP asli tersedia karena Nginx meneruskan X-Forwarded-For dan Xray membacanya.
-ip_ringkas() {   # "a,b,c,..." -> jumlah IP + maksimal 5 alamat
-  awk -F, '{ if($0=="-"){print "-"; exit} s=$1; for(i=2;i<=NF && i<=5;i++) s=s ", " $i
-             printf "%d alamat: %s%s\n", NF, s, (NF>5 ? ", +" NF-5 " lainnya" : "") }' <<<"$1"
+nama_proto() { case $1 in vmess) echo VMess;; vless) echo VLESS;; trojan) echo Trojan;; *) echo "$1";; esac; }
+ip_daftar() {   # "a,b,c,..." -> jumlah IP, lalu maksimal 5 alamat (satu per baris agar tidak terlipat)
+  local -a ip; local k
+  [[ $1 == - ]] || IFS=',' read -ra ip <<<"$1"
+  printf "   %sIP       :%s %s%d alamat%s\n" "$D" "$N" "$Y" "${#ip[@]}" "$N"
+  for k in "${ip[@]:0:5}"; do printf "     %s%s%s\n" "$Y" "$k" "$N"; done
+  (( ${#ip[@]} > 5 )) && printf "     %s+%d lainnya%s\n" "$D" $(( ${#ip[@]} - 5 )) "$N"
+  return 0
 }
 _xray_check() {
   kunci; xray_collect; buka   # ambil pemakaian terbaru dari Xray
-  local td
+  local td sisa warna jip
   [[ -f $XLOG ]] || { warn "Log Xray tidak ditemukan."; return; }
   local since found=0 local_only=0 p u s exp st q used n last ips
   since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
-  printf " ${C}${B}%-16s %-8s %-8s %s${N}\n" USERNAME PROTO KONEKSI AKTIF
+  # log cukup dibaca sekali untuk semua akun (tetap cepat walau akunnya banyak)
+  local -A JML=() AKHIR=() DAFTAR=()
+  local ku kn kl ki
+  while read -r ku kn kl ki; do JML[$ku]=$kn; AKHIR[$ku]=$kl; DAFTAR[$ku]=$ki; done < <(awk -v s="$since" '
+    (($1" "$2) >= s) && $(NF-1)=="email:" {
+      u=$NF; n[u]++; last[u]=substr($2,1,8); ip=""
+      for(i=3;i<=NF;i++) if($i=="from"){ip=$(i+1); break}
+      sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip); gsub(/[][]/,"",ip)
+      if(ip!="" && !((u,ip) in seen)){seen[u,ip]=1; list[u]=list[u] (list[u]?",":"") ip}
+    }
+    END{for(u in n) print u, n[u], last[u], (list[u]==""?"-":list[u])}' "$XLOG")
+  printf " ${C}${B}%-16s %-8s %s${N}\n" USERNAME PROTOKOL TERAKHIR
   sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u || $st != active ]] && continue
-    read -r n last ips < <(awk -v s="$since" -v u="$u" '
-      (($1" "$2) >= s) && $NF==u && $(NF-1)=="email:" {
-        n++; l=substr($2,1,8); ip=""
-        for(i=3;i<=NF;i++) if($i=="from"){ip=$(i+1); break}
-        sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip); gsub(/[][]/,"",ip)
-        if(ip!="" && !(ip in seen)){seen[ip]=1; list=list (list?",":"") ip}
-      }
-      END{print n+0, (l==""?"-":l), (list==""?"-":list)}' "$XLOG")
+    n=${JML[$u]:-0}; last=${AKHIR[$u]:-}; ips=${DAFTAR[$u]:--}
     [[ ${n:-0} -gt 0 ]] || continue
-    found=1; printf " %-16s %-8s %-8s %s\n   IP: %s\n" "$u" "$p" "$n" "$last" "$(ip_ringkas "$ips")"
+    found=1
+    printf " %s%-16s%s %-8s %s\n" "$C$B" "$u" "$N" "$(nama_proto "$p")" "$last"
+    jip=0; [[ $ips == - ]] || { jip=${ips//[^,]/}; jip=$(( ${#jip} + 1 )); }
     td=$(db_get "$USAGE" 1 "$(today):$u" 2 2>/dev/null)
-    printf "   Hari ini: %s\n   Kuota: %s\n" "$(hb "${td:-0}")" "$(qtxt "$(db_get "$XDB" 2 "$u" 6)" "$(db_get "$XDB" 2 "$u" 7)")"
+    q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7); q=${q:-0}; used=${used:-0}
+    if (( q == 0 )); then warna=$G; sisa="tanpa batas"
+    else
+      # hijau: masih banyak, kuning: <= 25%, merah: <= 10%
+      if (( (q - used) * 10 <= q )); then warna=$R; elif (( (q - used) * 4 <= q )); then warna=$Y; else warna=$G; fi
+      sisa=$(hb $(( q > used ? q - used : 0 )))
+    fi
+    if (( $(ui_w) >= 58 )); then
+      printf "  %sIP%s %s%3d%s | %sHari ini%s %s%10s%s | %sSisa%s %s%11s%s\n" \
+        "$D" "$N" "$Y" "$jip" "$N" "$D" "$N" "$C" "$(hb "${td:-0}")" "$N" "$D" "$N" "$warna" "$sisa" "$N"
+    else   # layar sempit: tanpa label "Hari ini" agar tidak terlipat
+      printf "  %sIP%s %s%3d%s | %s%10s%s | %sSisa%s %s%11s%s\n" \
+        "$D" "$N" "$Y" "$jip" "$N" "$C" "$(hb "${td:-0}")" "$N" "$D" "$N" "$warna" "$sisa" "$N"
+    fi
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
@@ -1008,7 +1032,18 @@ log_show() {
   esac 2>&1
 }
 
-xray_view() { choose "$XDB" 2 xray_list || return; xray_show "$U"; }
+ip_aktif() {   # ip_aktif <user> -> "ip,ip,..." dalam ACTIVE_WINDOW menit terakhir, atau "-"
+  awk -v s="$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')" -v u="$1" '
+    (($1" "$2) >= s) && $NF==u && $(NF-1)=="email:" {
+      for(i=3;i<NF;i++) if($i=="from"){ip=$(i+1); sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip); gsub(/[][]/,"",ip)
+        if(!(ip in seen)){seen[ip]=1; l=l (l?",":"") ip}; break}
+    } END{print (l==""?"-":l)}' "$XLOG" 2>/dev/null || echo -
+}
+xray_view() {
+  choose "$XDB" 2 xray_list || return
+  xray_show "$U"
+  echo " IP aktif ($ACTIVE_WINDOW menit terakhir):"; ip_daftar "$(ip_aktif "$U")"
+}
 
 xray_reset() {   # UUID/password baru; link lama langsung mati
   choose "$XDB" 2 xray_list || return
@@ -2523,6 +2558,7 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
       10) act=extra;; 11|a) act=reset;; top) act=top;; 0) return;; x|X) exit 0;;
     esac
     [[ -z $act ]] && continue
+    case $act in list|check|top) clear;; esac   # hasil tampil di halaman sendiri, tanpa submenu di atasnya
     local rc=0; ( "${p}_$act" ) || rc=$?
     (( rc == 4 )) && exit 0   # x di layar pilih protokol
     (( rc == 3 )) || { echo; pause; }
