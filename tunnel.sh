@@ -1607,7 +1607,7 @@ garis_g() {   # garis_g <karakter> <lebar>  -> garis bergradasi gelap-terang-gel
   echo "$g$N"
 }
 judul() {   # judul <teks> <lebar> <tengah 0|1> <warna>  -> [ TEKS ]
-  local t="[ $1 ]" l=0
+  local t="[ $1 ]" l=1
   (( $3 )) && l=$(( ($2 - ${#t}) / 2 ))
   printf '%*s%s%s%s\n' "$l" "" "$4$B" "$t" "$N"
 }
@@ -1773,17 +1773,21 @@ dashboard() {
   local -a warns=() kiri=() kanan=()
   [[ -n $N ]] && { tq=$'\e[38;5;80m'; mr=$R; }
   [[ $cd =~ ^-?[0-9]+$ ]] && sisa="${cd} Hari"
+  local tls_w=$tq; if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then tls_w=$mr; fi
   if command -v vnstat >/dev/null; then read -r hari bulan < <(server_trafik); fi
   [[ -n $bulan ]] && { hari=$(hb "$hari"); bulan=$(hb "$bulan"); }
   local rx="" tx="" isp cepat
   if command -v vnstat >/dev/null; then read -r rx tx < <(server_rxtx); fi
   [[ -n $tx ]] && { rx=$(hb "$rx"); tx=$(hb "$tx"); }
   isp=$(nama_isp); cepat=$(kecepatan)
-  isi() { printf '%-7s : %s%s%s' "$1" "${3:-$tq}" "$2" "$N"; }
-  kiri=("$(isi NAMA "${BRAND:-TUNNEL MANAGER}" "$mr")" "$(isi RAM "${ram_t:-0} MB (${ram_p}%)")" "$(isi IP "${ip:--}")"
-        "$(isi TLS "$sisa" "$mr")" "$(isi CPU "${cpu}% / ${cores} core")" "$(isi DISK "${disk_p:-0}%")" "$(isi BACKUP "$(backup_teks "$bk")")"
-        "$(isi RX "${rx:--}")" "$(isi TX "${tx:--}")" "$(isi SPEED "$cepat")")
-  kanan=("$(isi OS "${os:-?}")" "$(isi UPTIME "${up:--}")" "$(isi ISP "${isp:0:20}")" "$(isi DOMAIN "${DOMAIN:--}")" "$(isi TODAY "${hari:--}")" "$(isi MONTH "${bulan:--}")")
+  isi() { printf ' %-8s : %s%s%s' "$1" "${3:-$tq}" "$2" "$N"; }
+  local kol=29; (( $(ui_w) >= 58 )) || kol=23
+  # kolom kanan: label tanpa spasi depan, mulai di kolom $kol
+  kanan_isi() { local t; t=$(isi "$@"); echo "${t# }"; }
+  kiri=("$(isi NAMA "${BRAND:-TUNNEL MANAGER}" "$mr")" "$(isi RAM "${ram_t:-0} MB (${ram_p}%)")" "$(isi CPU "${cpu}% / ${cores} core")" "$(isi DISK "${disk_p:-0}%")"
+        "$(isi IP "${ip:--}")" "$(isi TLS "$sisa" "$tls_w")" "$(isi BACKUP "$(backup_teks "$bk")")" "$(isi SPEED "$cepat")")
+  kanan=("$(kanan_isi OS "${os:-?}")" "$(kanan_isi UPTIME "${up:--}")" "$(kanan_isi ISP "${isp:0:20}")" "$(kanan_isi DOMAIN "${DOMAIN:--}")"
+         "$(kanan_isi RX "${rx:--}")" "$(kanan_isi TX "${tx:--}")" "$(kanan_isi TODAY "${hari:--}")" "$(kanan_isi MONTH "${bulan:--}")")
   if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then warns+=("Sertifikat TLS tinggal $cd hari"); fi
   for sv in ssh dropbear nginx xray sshws cron; do svc_up "$sv" || warns+=("Layanan $sv mati"); done
   (( ${disk_p:-0} >= 90 )) && warns+=("Disk hampir penuh (${disk_p}%)")
@@ -1799,29 +1803,29 @@ dashboard() {
       for (( i=0; i<${#kiri[@]}; i++ )); do
         p=${kiri[i]//$'\e['*([0-9;])m/}
         local q=${kanan[i]:-}; q=${q//$'\e['*([0-9;])m/}
-        if (( i < ${#kanan[@]} && ${#p} < 29 && 29 + ${#q} <= W + 2 )); then printf '%s%*s%s\n' "${kiri[i]}" $(( 29 - ${#p} )) "" "${kanan[i]}"
-        else echo "${kiri[i]}"; if (( i < ${#kanan[@]} )); then echo "${kanan[i]}"; fi; fi
+        if (( ${#p} < kol && kol + ${#q} <= W + 2 )); then printf '%s%*s%s\n' "${kiri[i]}" $(( kol - ${#p} )) "" "${kanan[i]}"
+        else echo "${kiri[i]}"; echo " ${kanan[i]}"; fi
       done
-    else printf '%s\n' "${kiri[@]}" "${kanan[@]}"; fi
+    else printf '%s\n' "${kiri[@]}"; printf ' %s\n' "${kanan[@]}"; fi
     sekat "SERVICE STATUS - $st"
     i=0; x=""
     for sv in ssh nginx dropbear xray sshws cron; do
       if svc_up "$sv"; then p="${tq}ON $N"; else p="${R}OFF$N"; fi
-      x+=" $(printf '%-9s' "${sv^^}") : $p"
-      if (( ++i % 2 )); then x+="            "; else echo "$x"; x=""; fi
+      if (( ++i % 2 )); then x=" $(printf '%-8s' "${sv^^}") : $p$(printf '%*s' $(( kol - 15 )) "")"
+      else echo "$x$(printf '%-8s' "${sv^^}") : $p"; x=""; fi
     done
     sekat "ACCOUNT LIST"
     local vm vl tj
     read -r vm vl tj < <(awk -F'|' '{c[$1]++} END{print c["vmess"]+0, c["vless"]+0, c["trojan"]+0}' "$XDB" 2>/dev/null)
-    printf ' %-9s : %s%-15s%s %-9s : %s%s%s\n' SSH "$tq" "${s_tot:-0}" "$N" VMESS "$tq" "${vm:-0}" "$N"
-    printf ' %-9s : %s%-15s%s %-9s : %s%s%s\n' VLESS "$tq" "${vl:-0}" "$N" TROJAN "$tq" "${tj:-0}" "$N"
+    printf ' %-8s : %s%-*s%s%-8s : %s%s%s\n' SSH "$tq" $(( kol - 12 )) "${s_tot:-0}" "$N" VMESS "$tq" "${vm:-0}" "$N"
+    printf ' %-8s : %s%-*s%s%-8s : %s%s%s\n' VLESS "$tq" $(( kol - 12 )) "${vl:-0}" "$N" TROJAN "$tq" "${tj:-0}" "$N"
     if (( ${#warns[@]} )); then
       sekat "PERHATIAN"
       for x in "${warns[@]}"; do echo " $R$x$N"; done
     fi
     if [[ ${1:-} == menu ]]; then
       sekat "MENU"; menu_block
-      sekat; printf '%*s%s\n' $(( (W - 6) / 2 )) "" "$R(0) EXIT$N"
+      sekat; printf '%*s%s%*s%s\n' 4 "" "$R[ (9) REBOOT SERVER ]$N" $(( W - 39 )) "" "[ (0) EXIT ]"
     fi
   } | RATA=kiri bingkai "${BRAND:-TUNNEL MANAGER} - V$VERSION"
   kotak_kata
@@ -1873,11 +1877,9 @@ menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
   local tg="Telegram" md="Dasbor login"
   if [[ -n ${TG_TOKEN:-} ]]; then tg+=" (on)"; else tg+=" (off)"; fi
   if [[ ${MOTD:-on} == off ]]; then md+=" (off)"; else md+=" (on)"; fi
-  opsi 1 "AKUN SSH"  5 "${md^^}" 15
-  opsi 2 "AKUN XRAY" 6 "BACKUP & RESTORE" 15
-  opsi 3 "LAYANAN"   7 "LOG" 15
-  opsi 4 "${tg^^}"   8 "NAMA USAHA" 15
-  opsi 9 "REBOOT SERVER"
+  local w=23 i; (( $(ui_w) >= 58 )) || w=17
+  local k=("AKUN SSH" "AKUN XRAY" "LAYANAN" "${tg^^}") n=("${md^^}" "BACKUP & RESTORE" "LOG" "NAMA USAHA")
+  for i in 0 1 2 3; do printf ' (%d) %-*s (%d) %s\n' $(( i + 1 )) "$w" "${k[i]}" $(( i + 5 )) "${n[i]}"; done
 }
 
 _svc_status() {
