@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.7
+VERSION=4.8
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -739,26 +739,35 @@ xray_add() {
 
 _xray_list() {
   kunci; xray_collect; buka
-  local p u s exp st q used any=0 no=0
+  local p u s exp st q used no=0 kn kanan=59 kata warna kiri polos pakai
+  if (( $(ui_w) >= 58 )); then kn=21; else kn=17; kanan=43; fi
+  printf " %s%-*s%-8s%*s%s\n" "$C$B" $(( kn + 4 )) USERNAME PROTOKOL $(( kanan - kn - 13 )) STATUS "$N"
+  sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u ]] && continue
     no=$(( no + 1 ))
-    if is_trial "$u"; then st+="*"; any=1; fi
-    printf " %s%3d%s  %-16s  %s\n" "$C$B" "$no" "$N" "$u" "$(status_warna "$st")"
-    echo "      $exp · $(sisa_hari "$exp")"
-    echo "      ${D}$(nama_proto "$p") · $(qtxt "$q" "$used")${N}"
+    case $st in
+      active) kata=aktif; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
+      locked) kata=terkunci; warna=$R;;
+      quota)  kata="kuota habis"; warna=$Y;;
+      *)      kata=$st; warna=$Y;;
+    esac
+    printf " %s%2d.%s %s%-*s%s%-8s%*s%s● %s%s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$p")" \
+      $(( kanan - kn - 13 - ${#kata} - 2 )) "" "$warna" "$kata" "$N"
+    if is_trial "$u"; then kiri="s/d $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
+    polos=${kiri//$'\e['*([0-9;])m/}
+    pakai=$(qtxt "$q" "$used")
+    printf "     %s%*s%s\n" "$kiri" $(( kanan - 5 - ${#polos} )) "$pakai" ""
   done < "$XDB"
-  if (( any )); then sekat; echo " * = akun trial"; fi
 }
 xray_list() { _xray_list "$@" | bingkai "DAFTAR AKUN XRAY"; }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
 # IP asli tersedia karena Nginx meneruskan X-Forwarded-For dan Xray membacanya.
 nama_proto() { case $1 in vmess) echo VMess;; vless) echo VLESS;; trojan) echo Trojan;; *) echo "$1";; esac; }
-ip_daftar() {   # "a,b,c,..." -> jumlah IP, lalu maksimal 5 alamat (satu per baris agar tidak terlipat)
+ip_daftar() {   # "a,b,c,..." -> maksimal 5 alamat, satu per baris
   local -a ip; local k
-  [[ $1 == - ]] || IFS=',' read -ra ip <<<"$1"
-  printf "   %sIP       :%s %s%d alamat%s\n" "$D" "$N" "$Y" "${#ip[@]}" "$N"
+  IFS=',' read -ra ip <<<"$1"
   for k in "${ip[@]:0:5}"; do printf "     %s%s%s\n" "$Y" "$k" "$N"; done
   (( ${#ip[@]} > 5 )) && printf "     %s+%d lainnya%s\n" "$D" $(( ${#ip[@]} - 5 )) "$N"
   return 0
@@ -807,6 +816,7 @@ _xray_check() {
     local th=""; (( $(ui_w) >= 58 )) && th="Hari ini "   # layar sempit: tanpa label agar tidak terlipat
     printf " %sIP%s %s%3d%s%*s%s%s%s%s%10s%s%*s%sSisa%s %s%11s%s\n" \
       "$D" "$N" "$wip" "$jip" "$N" "$g1" "" "$D" "$th" "$N" "" "$(hb "${td:-0}")" "$N" "$g2" "" "$D" "$N" "$warna" "$sisa" "$N"
+    [[ -n $wip ]] && ip_daftar "$ips"   # lebih dari 3 IP atau melewati batas
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
@@ -1035,18 +1045,7 @@ log_show() {
   esac 2>&1
 }
 
-ip_aktif() {   # ip_aktif <user> -> "ip,ip,..." dalam ACTIVE_WINDOW menit terakhir, atau "-"
-  awk -v s="$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')" -v u="$1" '
-    (($1" "$2) >= s) && $NF==u && $(NF-1)=="email:" {
-      for(i=3;i<NF;i++) if($i=="from"){ip=$(i+1); sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip); gsub(/[][]/,"",ip)
-        if(!(ip in seen)){seen[ip]=1; l=l (l?",":"") ip}; break}
-    } END{print (l==""?"-":l)}' "$XLOG" 2>/dev/null || echo -
-}
-xray_view() {
-  choose "$XDB" 2 xray_list || return
-  xray_show "$U"
-  echo " IP aktif ($ACTIVE_WINDOW menit terakhir):"; ip_daftar "$(ip_aktif "$U")"
-}
+xray_view() { choose "$XDB" 2 xray_list || return; xray_show "$U"; }
 
 xray_reset() {   # UUID/password baru; link lama langsung mati
   choose "$XDB" 2 xray_list || return
