@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.11
+VERSION=4.12
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -244,13 +244,19 @@ choose() {   # choose <file> <kolom-username> <fungsi-list>  -> $U; boleh ketik 
   fi
   db_has "$1" "$2" "$U" || { err "Akun tidak ditemukan."; return 1; }
 }
-sisa_hari() {   # sisa_hari <tanggal-exp>  -> teks berwarna (merah: habis, kuning: <= 3 hari)
-  local a b h
+sisa_hari() {   # sisa_hari <tanggal-exp>  -> "03 Feb (40 days)" berwarna (merah: habis, kuning: <= 3 hari)
+  local a b h t w=$G ket
   a=$(date -u -d "$(today)" +%s); b=$(date -u -d "$1" +%s 2>/dev/null) || { echo "-"; return; }
-  h=$(( (b - a) / 86400 ))
-  if (( h <= 0 )); then echo "${R}expired${N}"
-  elif (( h <= 3 )); then echo "${Y}$h days left${N}"
-  else echo "${G}$h days left${N}"; fi
+  h=$(( (b - a) / 86400 )); t=$(LC_ALL=C date -d "$1" '+%d %b')
+  if (( h <= 0 )); then w=$R; ket=expired
+  else (( h <= 3 )) && w=$Y; ket="$h days"; (( h == 1 )) && ket="1 day"; fi
+  echo "$w$t ($ket)$N"
+}
+ringkas_akun() {   # ringkas_akun <file> <kolom-user> <kolom-exp> <kolom-status> <total>
+  local l
+  l=$(awk -F'|' -v c="$4" 'NF && $c=="locked"{n++} END{print n+0}' "$1")
+  sekat
+  echo " Total: $5     Expiring: $(exp_count "$1" "$2" "$3")     Locked: $l"
 }
 status_warna() {   # status_warna <status>
   local c=$Y
@@ -317,7 +323,7 @@ masa_akun() {   # masa_akun <user> <exp>  -> sisa hari & tanggal habis (merah)
   n=$(( ($(date -d "$2" +%s) - $(date -d "$(today)" +%s) + 43200) / 86400 ))
   t=$(masa_berlaku "$1" "$2")
   [[ $t == "$2" ]] && t=$(LC_ALL=C date -d "$2" '+%d %b, %Y')
-  printf ' %s%-13s : %s Days%s\n' "$R" "Remaining" "$n" "$N"
+  printf ' %s%-13s : %s %s%s\n' "$R" "Remaining" "$n" "$( (( n == 1 )) && echo Day || echo Days )" "$N"
   printf ' %s%-13s : %s%s\n' "$R" "Valid Until" "$t" "$N"
 }
 
@@ -393,6 +399,7 @@ _ssh_list() {
     if is_trial "$u"; then kiri="until $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
     echo "     $kiri"
   done < "$SSHDB"
+  (( no )) && ringkas_akun "$SSHDB" 1 2 4 "$no"
 }
 ssh_list() { _ssh_list "$@" | bingkai "SSH ACCOUNT LIST"; }
 
@@ -791,6 +798,7 @@ _xray_list() {
     pakai=$(qtxt "$q" "$used")
     printf "     %s%*s%s\n" "$kiri" $(( kanan - 5 - ${#polos} )) "$pakai" ""
   done < "$XDB"
+  (( no )) && ringkas_akun "$XDB" 2 4 5 "$no"
 }
 xray_list() { _xray_list "$@" | bingkai "XRAY ACCOUNT LIST"; }
 
@@ -1984,7 +1992,7 @@ dashboard() {
   } | RATA=kiri bingkai "${BRAND:-TUNNEL MANAGER} - V$VERSION"
 }
 
-backup_teks() { if [[ -z $1 ]]; then echo "none"; elif (( $1 == 0 )); then echo "today"; else echo "$1 days ago"; fi; }
+backup_teks() { if [[ -z $1 ]]; then echo "none"; elif (( $1 == 0 )); then echo "today"; elif (( $1 == 1 )); then echo "1 day ago"; else echo "$1 days ago"; fi; }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
 nama_set() {   # nama_set <nama>  ("" = kembali ke bawaan)
