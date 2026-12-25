@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.10
+VERSION=4.11
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -79,7 +79,7 @@ if [[ -z ${NO_COLOR:-} ]]; then
 else
   R=""; G=""; Y=""; C=""; D=""; B=""; N=""; J=""
 fi
-PILIH=" ${G}Pilih menu :${N} "
+PILIH=" ${G}Select Menu :${N} "
 
 msg()  { echo -e " ${G}✔${N} $*"; }
 warn() { echo -e " ${Y}▲${N} $*"; }
@@ -153,7 +153,7 @@ telegram_menu() {
     echo " ke bot Anda agar bot boleh membalas."
     sekat
     kembali
-    } | KAKI=1 bingkai "TELEGRAM ($st)"
+    } | bingkai "TELEGRAM ($st)"
     read -rp "$PILIH" c || return
     case $c in
       [1-4]) ( tg_setup "$c" ); load_conf; echo; pause;;
@@ -166,7 +166,7 @@ telegram_menu() {
 tg_setup() {   # tg_setup <nomor aksi>
   local c=$1 t id
   case $c in
-    1) read -rp "Token bot (Enter = batal): " t; [[ -n $t ]] || { batal; return; }; read -rp "Chat ID (Enter = batal): " id; [[ -n $id ]] || { batal; return; }
+    1) read -rp "Bot Token (Enter = batal): " t; [[ -n $t ]] || { batal; return; }; read -rp "Chat ID (Enter = batal): " id; [[ -n $id ]] || { batal; return; }
        [[ $t =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { err "Format token tidak valid."; return; }
        [[ $id =~ ^-?[0-9]+$ ]] || { err "Chat ID harus angka."; return; }
        if ! printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$t" | curl -s -m 8 -K - | jq -e .ok >/dev/null 2>&1; then
@@ -195,7 +195,7 @@ db_rm()   { local t; t=$(mktemp)
 hb()    { awk -v b="${1:-0}" 'BEGIN{split("B KB MB GB TB",u," ");i=1;while(b>=1024&&i<5){b/=1024;i++}printf "%.2f %s",b,u[i]}'; }
 gb2b()  { awk -v g="$1" 'BEGIN{printf "%.0f", g*1073741824}'; }
 qtxt()  { local q=${1:-0} u=${2:-0}
-          if (( q == 0 )); then echo "$(hb "$u") / tanpa batas"; else echo "$(hb "$u") / $(hb "$q")"; fi; }
+          if (( q == 0 )); then echo "$(hb "$u") / unlimited"; else echo "$(hb "$u") / $(hb "$q")"; fi; }
 
 # Kunci hanya diambil setelah semua pertanyaan dijawab, tepat sebelum data diubah.
 # Aksi menu berjalan di subshell, jadi kunci lepas sendiri saat aksi selesai.
@@ -224,7 +224,7 @@ ask_user() {
   [[ $U =~ ^[a-z][a-z0-9_-]{2,15}$ ]] || { err "Username tidak valid (3-16 karakter, diawali huruf)."; return 1; }
 }
 ask_days() {
-  tanya "Aktif (hari)" HARI
+  tanya "Days" HARI
   [[ -n $HARI ]] || { batal; return 1; }
   [[ $HARI =~ ^[0-9]+$ && $HARI -ge 1 && $HARI -le 3650 ]] || { err "Jumlah hari tidak valid."; return 1; }
 }
@@ -234,7 +234,7 @@ choose() {   # choose <file> <kolom-username> <fungsi-list>  -> $U; boleh ketik 
   # disalin sebelum daftar tampil, agar nomor tidak bergeser bila cron menghapus akun selagi menunggu ketikan
   mapfile -t nama < <(awk -F'|' -v c="$2" '$1!=""{print $c}' "$1")
   "$3"; echo
-  read -rp " ${C}❯${N} Nomor/username (Enter = batal): " U
+  read -rp " ${C}❯${N} No/Username (Enter = batal): " U
   [[ -n $U ]] || return 1
   # username selalu diawali huruf, jadi angka pasti berarti nomor urut
   if [[ $U =~ ^[0-9]{1,6}$ ]]; then
@@ -248,9 +248,9 @@ sisa_hari() {   # sisa_hari <tanggal-exp>  -> teks berwarna (merah: habis, kunin
   local a b h
   a=$(date -u -d "$(today)" +%s); b=$(date -u -d "$1" +%s 2>/dev/null) || { echo "-"; return; }
   h=$(( (b - a) / 86400 ))
-  if (( h <= 0 )); then echo "${R}habis${N}"
-  elif (( h <= 3 )); then echo "${Y}$h hari lagi${N}"
-  else echo "${G}$h hari lagi${N}"; fi
+  if (( h <= 0 )); then echo "${R}expired${N}"
+  elif (( h <= 3 )); then echo "${Y}$h days left${N}"
+  else echo "${G}$h days left${N}"; fi
 }
 status_warna() {   # status_warna <status>
   local c=$Y
@@ -317,8 +317,8 @@ masa_akun() {   # masa_akun <user> <exp>  -> sisa hari & tanggal habis (merah)
   n=$(( ($(date -d "$2" +%s) - $(date -d "$(today)" +%s) + 43200) / 86400 ))
   t=$(masa_berlaku "$1" "$2")
   [[ $t == "$2" ]] && t=$(LC_ALL=C date -d "$2" '+%d %b, %Y')
-  printf ' %s%-13s : %s Hari%s\n' "$R" "Sisa aktif" "$n" "$N"
-  printf ' %s%-13s : %s%s\n' "$R" "Berlaku s/d" "$t" "$N"
+  printf ' %s%-13s : %s Days%s\n' "$R" "Remaining" "$n" "$N"
+  printf ' %s%-13s : %s%s\n' "$R" "Valid Until" "$t" "$N"
 }
 
 masa_berlaku() {   # masa_berlaku <user> <exp>  -> akun trial memakai jam habis yang sebenarnya
@@ -329,11 +329,11 @@ masa_berlaku() {   # masa_berlaku <user> <exp>  -> akun trial memakai jam habis 
 
 ssh_info() {  # user pass exp limit
   local host=${DOMAIN:-$(curl -s4 ifconfig.me)}
-  local lim=$4; [[ $lim == 0 ]] && lim="tanpa batas" || lim="$lim login"
-  kepala "AKUN SSH"
+  local lim=$4; [[ $lim == 0 ]] && lim="unlimited" || lim="$lim login"
+  kepala "SSH ACCOUNT"
   rinci "Username" "$1"
   [[ -n $2 ]] && rinci "Password" "$2"
-  rinci "Batas login" "$lim"
+  rinci "Login Limit" "$lim"
   rinci "Domain" "$host"
   rinci "ISP" "$(nama_isp)"
   rinci "OpenSSH" "$(ssh_port)"
@@ -355,14 +355,14 @@ ssh_info() {  # user pass exp limit
 }
 
 ssh_add() {
-  kepala "BUAT AKUN SSH"; echo " ${D}Kosongkan lalu Enter untuk batal.${N}"; echo
+  kepala "CREATE SSH ACCOUNT"; echo " ${D}Kosongkan lalu Enter untuk batal.${N}"; echo
   ask_user || return; local u=$U
   if id "$u" &>/dev/null || db_has "$SSHDB" 1 "$u"; then err "User sudah ada."; return; fi
   local p lim exp
   tanya "Password" p   # kosong = acak
   [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
   ask_days || return
-  tanya "Login [$DEFAULT_LIMIT]" lim
+  tanya "Limit [$DEFAULT_LIMIT]" lim
   lim=${lim:-$DEFAULT_LIMIT}; [[ $lim =~ ^[0-9]+$ ]] || lim=$DEFAULT_LIMIT
   exp=$(date -d "+$HARI days" +%F)
   kunci
@@ -375,25 +375,34 @@ ssh_add() {
 }
 
 _ssh_list() {
-  local u exp lim st any=0 no=0
+  local u exp lim st no=0 kn kanan=59 kata warna kiri batas
+  if (( $(ui_w) >= 58 )); then kn=21; else kn=17; kanan=43; fi
+  printf " %s%-*s%-8s%*s%s\n" "$C$B" $(( kn + 4 )) USERNAME LIMIT $(( kanan - kn - 13 )) STATUS "$N"
+  sekat
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
     no=$(( no + 1 ))
-    if is_trial "$u"; then st+="*"; any=1; fi
-    printf " %s%3d%s  %-16s  %s\n" "$C$B" "$no" "$N" "$u" "$(status_warna "$st")"
-    echo "      $exp · $(sisa_hari "$exp")"
-    echo "      ${D}batas login: $lim${N}"
+    case $st in
+      active) kata=active; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
+      locked) kata=locked; warna=$R;;
+      *)      kata=$st; warna=$Y;;
+    esac
+    if [[ $lim == 0 ]]; then batas=unlimited; else batas="$lim login"; fi
+    printf " %s%2d.%s %s%-*s%s%-9s%*s%s● %s%s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$batas" \
+      $(( kanan - kn - 14 - ${#kata} - 2 )) "" "$warna" "$kata" "$N"
+    if is_trial "$u"; then kiri="until $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
+    echo "     $kiri"
   done < "$SSHDB"
-  if (( any )); then sekat; echo " * = akun trial"; fi
 }
-ssh_list() { _ssh_list "$@" | bingkai "DAFTAR AKUN SSH"; }
+ssh_list() { _ssh_list "$@" | bingkai "SSH ACCOUNT LIST"; }
 
 _ssh_check() {
   local found=0 u exp lim st pids n ips pid pp ip filter p
   filter="( sport = :$(ssh_port)"
   for p in "${DB_PORTS[@]}"; do filter+=" or sport = :$p"; done
   filter+=" )"
-  printf " ${C}${B}%-13s %-10s %s${N}\n" USERNAME SESI/LIMIT IP
+  local k=36 warna; (( $(ui_w) >= 58 )) || k=24
+  printf " %s%-*s%8s%s\n" "$C$B" "$k" USERNAME LOGIN "$N"
   sekat
   while IFS='|' read -r u exp lim st; do
     [[ -z $u ]] && continue
@@ -408,12 +417,16 @@ _ssh_check() {
       [[ -n $ip ]] && ips+="$ip"$'\n'
     done
     ips=$(printf '%s' "$ips" | sort -u | paste -sd,)
-    printf " %-13s %-10s %s\n" "$u" "$n/$lim" "${ips:--}"
+    warna=""; (( n > 3 )) && warna=$Y
+    [[ $lim =~ ^[0-9]+$ ]] && (( 10#$lim > 0 && n > 10#$lim )) && warna=$R
+    printf " %s%-*s%s%s%8s%s\n" "$C$B" "$k" "$u" "$N" "$warna" "$n/$lim" "$N"
+    # IP hanya tampil bila lebih dari 3 sesi atau melewati batas
+    [[ -n $warna && -n $ips ]] && ip_daftar "${ips//127.0.0.1(ws)/127.0.0.1 (ws)}"
   done < "$SSHDB"
   [[ $found -eq 0 ]] && echo "Tidak ada user SSH yang sedang login."
   return 0
 }
-ssh_check() { _ssh_check "$@" | bingkai "USER SSH LOGIN"; }
+ssh_check() { _ssh_check "$@" | bingkai "SSH ONLINE USERS"; }
 
 ssh_del_core() { ssh_kill "$1"; userdel -f "$1" 2>/dev/null; db_rm "$SSHDB" 1 "$1"; trial_forget "$1"; }
 ssh_del() {
@@ -466,7 +479,7 @@ ssh_reset() {   # ganti password + putus sesi yang sedang berjalan
   local a p
   warn "Sesi login akun $U yang sedang berjalan akan diputus."
   read -rp "Reset password '$U'? [y/N]: " a; [[ $a == [yY] ]] || return
-  read -rp "Password baru (kosong = acak): " p
+  read -rp "New Password (kosong = acak): " p
   [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
   kunci_akun "$SSHDB" 1 || return
   ssh_setpass "$U" "$p"; ssh_kill "$U"
@@ -474,7 +487,7 @@ ssh_reset() {   # ganti password + putus sesi yang sedang berjalan
   msg "Password baru:"; ssh_info "$U" "$p" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
 }
 ssh_trial() {
-  kepala "TRIAL AKUN SSH"
+  kepala "SSH TRIAL ACCOUNT"
   trial_pick || return
   kunci
   local u p tend exp
@@ -493,7 +506,7 @@ ssh_view() {   # tampilkan ulang info akun (password tidak disimpan, bisa digant
   INFO_STATUS=$(db_get "$SSHDB" 1 "$U" 4) ssh_info "$U" "" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
   echo " (Password tidak disimpan di server sehingga tidak bisa ditampilkan.)"
   read -rp "Atur password baru? [y/N]: " a; [[ $a == [yY] ]] || return
-  read -rp "Password baru (kosong = acak): " p
+  read -rp "New Password (kosong = acak): " p
   [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
   kunci_akun "$SSHDB" 1 || return
   ssh_setpass "$U" "$p"
@@ -584,8 +597,8 @@ is_trial()      { [[ -f $TRIALDB ]] && db_has "$TRIALDB" 1 "$1"; }
 trial_forget()  { [[ -f $TRIALDB ]] && db_rm "$TRIALDB" 1 "$1"; return 0; }
 trial_pick() {   # pilih durasi -> $TRIAL_SECS
   local c
-  echo " [1] 1 jam   [2] 3 jam   [3] 1 hari"
-  tanya "Durasi [1]" c
+  echo " [1] 1 hour   [2] 3 hours   [3] 1 day"
+  tanya "Duration [1]" c
   case ${c:-1} in 1) TRIAL_SECS=3600;; 2) TRIAL_SECS=10800;; 3) TRIAL_SECS=86400;; *) err "Pilihan salah."; return 1;; esac
 }
 trial_name() {   # nama unik: trial1234
@@ -701,18 +714,19 @@ xray_show() {   # user
   local p s exp q used
   p=$(db_get "$XDB" 2 "$1" 1); s=$(db_get "$XDB" 2 "$1" 3); exp=$(db_get "$XDB" 2 "$1" 4)
   q=$(db_get "$XDB" 2 "$1" 6); used=$(db_get "$XDB" 2 "$1" 7)
-  kepala "AKUN ${p^^}"
+  kepala "${p^^} ACCOUNT"
   rinci "Username" "$1"
   rinci "Domain" "$DOMAIN"
   rinci "ISP" "$(nama_isp)"
-  rinci "Kuota" "$(qtxt "$q" "$used")"
+  rinci "Quota" "$(qtxt "$q" "$used")"
   rinci "Port TLS" "443"
   rinci "Port non-TLS" "80"
   [[ $p == trojan ]] && rinci "Password" "$s" || rinci "UUID" "$s"
   [[ $p == vmess ]] && { rinci "AlterId" "0"; rinci "Security" "auto"; }
   rinci "Network" "ws"
   rinci "Path" "/$p"
-  rinci "Status" "$(db_get "$XDB" 2 "$1" 5)"
+  local st; st=$(db_get "$XDB" 2 "$1" 5); [[ $st == quota ]] && st="over quota"
+  rinci "Status" "$st"
   garis_akun
   rinci "Link TLS" "$(xray_link "$p" "$1" "$s")"
   garis_akun
@@ -728,20 +742,22 @@ pilih_proto() {   # pilih_proto <judul> <kata kerja>  -> $PROTO; kembali 3 bila 
   [[ -t 1 ]] && clear
   garis_akun "═"; printf '%*s%s%s%s\n' $(( ($(ui_w) - ${#1} - 2) / 2 )) "" "$o$B" "[ $1 ]" "$N"; garis_akun "═"
   garis_akun
-  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N" "$w" 0 "Kembali" "$N" "$w" x "Exit" "$N"
+  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N"
   garis_akun
-  read -rp " ${G}Pilih tipe akun [1-3, 0 atau x] :${N} " pc || return 3
+  kembali
+  garis_akun
+  read -rp " ${G}Select Type [1-3, 0, x] :${N} " pc || return 3
   case $pc in 1) PROTO=vmess;; 2) PROTO=vless;; 3) PROTO=trojan;; 0|"") return 3;; x|X) return 4;; *) err "Pilihan salah."; return 1;; esac
 }
 xray_add() {
   local p g q
-  pilih_proto "BUAT AKUN XRAY" "Create" || return
+  pilih_proto "CREATE XRAY ACCOUNT" "Create" || return
   p=$PROTO
-  kepala "BUAT AKUN ${p^^}"
+  kepala "CREATE ${p^^} ACCOUNT"
   ask_user || return; local u=$U
   if db_has "$XDB" 2 "$u"; then err "User sudah ada."; return; fi
   ask_days || return
-  tanya "Kuota GB [0]" g; g=${g:-0}
+  tanya "Quota GB [0]" g; g=${g:-0}
   [[ $g =~ ^[0-9]+(\.[0-9]+)?$ ]] || { err "Kuota tidak valid."; return; }
   q=$(gb2b "$g")
   kunci
@@ -757,26 +773,26 @@ _xray_list() {
   kunci; xray_collect; buka
   local p u s exp st q used no=0 kn kanan=59 kata warna kiri polos pakai
   if (( $(ui_w) >= 58 )); then kn=21; else kn=17; kanan=43; fi
-  printf " %s%-*s%-8s%*s%s\n" "$C$B" $(( kn + 4 )) USERNAME PROTOKOL $(( kanan - kn - 13 )) STATUS "$N"
+  printf " %s%-*s%-8s%*s%s\n" "$C$B" $(( kn + 4 )) USERNAME PROTOCOL $(( kanan - kn - 13 )) STATUS "$N"
   sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u ]] && continue
     no=$(( no + 1 ))
     case $st in
-      active) kata=aktif; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
-      locked) kata=terkunci; warna=$R;;
-      quota)  kata="kuota habis"; warna=$Y;;
+      active) kata=active; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
+      locked) kata=locked; warna=$R;;
+      quota)  kata="over quota"; warna=$Y;;
       *)      kata=$st; warna=$Y;;
     esac
     printf " %s%2d.%s %s%-*s%s%-8s%*s%s● %s%s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$p")" \
       $(( kanan - kn - 13 - ${#kata} - 2 )) "" "$warna" "$kata" "$N"
-    if is_trial "$u"; then kiri="s/d $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
+    if is_trial "$u"; then kiri="until $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
     polos=${kiri//$'\e['*([0-9;])m/}
     pakai=$(qtxt "$q" "$used")
     printf "     %s%*s%s\n" "$kiri" $(( kanan - 5 - ${#polos} )) "$pakai" ""
   done < "$XDB"
 }
-xray_list() { _xray_list "$@" | bingkai "DAFTAR AKUN XRAY"; }
+xray_list() { _xray_list "$@" | bingkai "XRAY ACCOUNT LIST"; }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
 # IP asli tersedia karena Nginx meneruskan X-Forwarded-For dan Xray membacanya.
@@ -785,7 +801,7 @@ ip_daftar() {   # "a,b,c,..." -> maksimal 5 alamat, satu per baris
   local -a ip; local k
   IFS=',' read -ra ip <<<"$1"
   for k in "${ip[@]:0:5}"; do printf "     %s%s%s\n" "$Y" "$k" "$N"; done
-  (( ${#ip[@]} > 5 )) && printf "     %s+%d lainnya%s\n" "$D" $(( ${#ip[@]} - 5 )) "$N"
+  (( ${#ip[@]} > 5 )) && printf "     %s+%d more%s\n" "$D" $(( ${#ip[@]} - 5 )) "$N"
   return 0
 }
 _xray_check() {
@@ -808,7 +824,7 @@ _xray_check() {
   # posisi kolom: layar lebar (60) atau sempit (44)
   local k1 k2 g1 g2
   if (( $(ui_w) >= 58 )); then k1=25 k2=17 g1=13 g2=4; else k1=17 k2=9 g1=8 g2=2; fi
-  printf " %s%-*s%-8s%*s%s\n" "$C$B" "$k1" USERNAME PROTOKOL $(( k2 + 8 )) TERAKHIR "$N"
+  printf " %s%-*s%-8s%*s%s\n" "$C$B" "$k1" USERNAME PROTOCOL $(( k2 + 8 )) "LAST SEEN" "$N"
   sekat
   while IFS='|' read -r p u s exp st q used; do
     [[ -z $u || $st != active ]] && continue
@@ -819,7 +835,7 @@ _xray_check() {
     jip=0; [[ $ips == - ]] || { jip=${ips//[^,]/}; jip=$(( ${#jip} + 1 )); }
     td=$(db_get "$USAGE" 1 "$(today):$u" 2 2>/dev/null)
     q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7); q=${q:-0}; used=${used:-0}
-    if (( q == 0 )); then warna=$G; sisa="tanpa batas"
+    if (( q == 0 )); then warna=$G; sisa="unlimited"
     else
       # hijau: masih banyak, kuning: <= 25%, merah: <= 10%
       if (( (q - used) * 10 <= q )); then warna=$R; elif (( (q - used) * 4 <= q )); then warna=$Y; else warna=$G; fi
@@ -829,8 +845,8 @@ _xray_check() {
     local wip="" batas; batas=$(kv_get "$IPDB" "$u")
     (( jip > 3 )) && wip=$Y
     [[ $batas =~ ^[0-9]+$ ]] && (( jip > 10#$batas )) && wip=$R
-    local th=""; (( $(ui_w) >= 58 )) && th="Hari ini "   # layar sempit: tanpa label agar tidak terlipat
-    printf " %sIP%s %s%3d%s%*s%s%s%s%s%10s%s%*s%sSisa%s %s%11s%s\n" \
+    local th=""; (( $(ui_w) >= 58 )) && th="Today    "   # layar sempit: tanpa label agar tidak terlipat
+    printf " %sIP%s %s%3d%s%*s%s%s%s%s%10s%s%*s%sLeft%s %s%11s%s\n" \
       "$D" "$N" "$wip" "$jip" "$N" "$g1" "" "$D" "$th" "$N" "" "$(hb "${td:-0}")" "$N" "$g2" "" "$D" "$N" "$warna" "$sisa" "$N"
     [[ -n $wip ]] && ip_daftar "$ips"   # lebih dari 3 IP atau melewati batas
     [[ $ips == 127.0.0.1 ]] && local_only=1
@@ -839,7 +855,7 @@ _xray_check() {
   [[ $local_only -eq 1 ]] && warn "IP 127.0.0.1 = Xray belum memuat trustedXForwardedFor. Jalankan: bash tunnel.sh upgrade (koneksi baru akan menampilkan IP asli)."
   return 0
 }
-xray_check() { _xray_check "$@" | bingkai "USER XRAY LOGIN"; }
+xray_check() { _xray_check "$@" | bingkai "XRAY ONLINE USERS"; }
 
 xray_del_core() {
   local p st; p=$(db_get "$XDB" 2 "$1" 1); st=$(db_get "$XDB" 2 "$1" 5)
@@ -900,10 +916,10 @@ xray_extra() {   # atur kuota
   local c g q used st p s
   q=$(db_get "$XDB" 2 "$U" 6); used=$(db_get "$XDB" 2 "$U" 7); st=$(db_get "$XDB" 2 "$U" 5)
   q=${q:-0}; used=${used:-0}
-  echo "Kuota saat ini: $(qtxt "$q" "$used")"
-  echo " [1] Atur kuota baru   [2] Tambah kuota   [3] Reset pemakaian"
-  echo " [4] Reset otomatis bulanan (tanggal: $(kv_get "$RESETDB" "$U" || true))"
-  echo " [5] Batas jumlah IP (sekarang: $(kv_get "$IPDB" "$U" || true))"
+  echo "Current Quota: $(qtxt "$q" "$used")"
+  echo " [1] Set Quota   [2] Add Quota   [3] Reset Usage"
+  echo " [4] Monthly Auto Reset (day: $(kv_get "$RESETDB" "$U" || true))"
+  echo " [5] IP Limit (now: $(kv_get "$IPDB" "$U" || true))"
   read -rp "$PILIH" c
   case $c in
     1) read -rp "Kuota baru GB (0 = tanpa batas, Enter = batal): " g; [[ -n $g ]] || { batal; return; };;
@@ -1012,9 +1028,9 @@ report_send() {
 report_setup() {
   local c r
   {
-  echo "Laporan berkala: ${REPORT:-off}"
-  echo " [1] Harian (07:07)   [2] Mingguan (Senin 07:07)   [3] Matikan   [4] Kirim sekarang"
-  } | bingkai "LAPORAN BERKALA"
+  echo "Scheduled Report: ${REPORT:-off}"
+  echo " [1] Daily (07:07)   [2] Weekly (Monday 07:07)   [3] Disable   [4] Send Now"
+  } | bingkai "SCHEDULED REPORT"
   read -rp "$PILIH" c
   case $c in
     1) r=daily;; 2) r=weekly;; 3) r=off;;
@@ -1040,7 +1056,7 @@ log_menu() {
     opsi 4 "SSH & Dropbear"
     sekat
     kembali
-    } | KAKI=1 bingkai "LOGS (40 baris terakhir)"
+    } | bingkai "LOGS (last 40 lines)"
     read -rp "$PILIH" c || return
     case $c in
       0) return;;
@@ -1083,7 +1099,7 @@ xray_reset() {   # UUID/password baru; link lama langsung mati
 
 xray_trial() {
   local p u s q tend exp
-  pilih_proto "TRIAL AKUN XRAY" "Trial akun" || return
+  pilih_proto "XRAY TRIAL ACCOUNT" "Trial" || return
   p=$PROTO
   trial_pick || return
   kunci
@@ -1110,14 +1126,14 @@ xray_top() {
     rows+="$wk $td ${used:-0} $u"$'\n'
   done < "$XDB"
   {
-  printf " ${C}${B}%-12s %9s %9s %9s${N}\n" AKUN HARI-INI 7-HARI TOTAL
+  printf " ${C}${B}%-12s %9s %9s %9s${N}\n" USERNAME TODAY 7-DAYS TOTAL
   while read -r wk td used u; do
     [[ -z $u ]] && continue
     printf " %-12s %9s %9s %9s\n" "${u:0:12}" "$(hb "$td")" "$(hb "$wk")" "$(hb "$used")"
   done < <(printf '%s' "$rows" | sort -rn | head -15)
-  echo " Semua akun  hari ini: $(hb "$sumd")  |  7 hari: $(hb "$sum7")"
+  echo " All  Today: $(hb "$sumd")  |  7 Days: $(hb "$sum7")"
   echo " (TOTAL = pemakaian sejak kuota terakhir di-reset)"
-  } | bingkai "TRAFIK AKUN"
+  } | bingkai "ACCOUNT TRAFFIC"
   read -rp "Username untuk riwayat 7 hari (Enter = lewati): " u
   [[ -n $u ]] || return 0
   db_has "$XDB" 2 "$u" || { err "Akun tidak ditemukan."; return; }
@@ -1131,7 +1147,7 @@ xray_top() {
     pct=0; (( max > 0 )) && pct=$(( v * 100 / max ))
     printf " %s %s %s\n" "$(date -d "$d" +%d-%m)" "$(mkbar "$pct" 14)" "$(hb "$v")"
   done
-  } | bingkai "RIWAYAT $u"
+  } | bingkai "HISTORY $u"
 }
 
 # =====================================================================
@@ -1559,7 +1575,7 @@ install_all() {
   valid_domain "$DOMAIN" || { err "Domain tidak valid: '$DOMAIN'"; exit 1; }
   valid_email "$EMAIL"   || { err "Email tidak valid: '$EMAIL'"; exit 1; }
   echo "Domain : $DOMAIN
-Email  : $EMAIL" | sed 's/^/ /' | bingkai "TUNNEL MANAGER  v$VERSION" "Pemasangan"
+Email  : $EMAIL" | sed 's/^/ /' | bingkai "TUNNEL MANAGER  v$VERSION" "Installation"
 
   local myip dip out
   myip=$(curl -s4 ifconfig.me || curl -s4 api.ipify.org)
@@ -1775,20 +1791,16 @@ bingkai() {   # isi dari stdin; bingkai [judul]  -> bagian dipisah garis bergrad
     else printf '%s\n' "$plain" | fold -s -w "$L"; fi
   done
   garis_g "═" "$L"
-  if [[ ${KAKI:-} == 1 ]]; then
-    local k="SCRIPT BY ${BRAND:-TUNNEL MANAGER}"
-    garis_g "═" "$L"; printf '%*s%s%s%s\n' $(( (L - ${#k}) / 2 )) "" "$hijau$B" "$k" "$N"; garis_g "═" "$L"; echo
-  fi
 }
 opsi() {   # opsi <tombol> <label> [tombol2 label2]  -> baris menu; nomor rata kanan, kolom kanan tetap
   local w=23; (( $(ui_w) >= 58 )) || w=${OPSI_W:-17}
   if [[ -n ${3:-} ]]; then printf '%4s %-*s%4s %s\n' "($1)" "$w" "$2" "($3)" "$4"
   else printf '%4s %s\n' "($1)" "$2"; fi
 }
-kembali() {   # tombol kembali & exit di tengah bawah
+kembali() {   # tombol Back & Exit, sejajar dengan baris bawah menu utama
   local c="" p; [[ -n $N ]] && c=$R
-  p=$(( ($(ui_w) + 2 - 27) / 2 ))
-  printf '%*s%s%*s%s%s%s\n' "$p" "" "(0) Back" 11 "" "$c" "(x) Exit" "$N"
+  p=$(( $(ui_w) - 30 ))
+  printf '%4s%s%*s%s%s%s\n' "" "[ (0) Back ]" "$p" "" "$c" "[ (x) Exit ]" "$N"
 }
 mkbar() {   # mkbar <persen> <lebar>  -> bar berwarna (hijau <70, kuning <90, merah >=90)
   local p=${1:-0} w=${2:-10} f i col out=""
@@ -1816,7 +1828,7 @@ exp_count() {   # exp_count <file> <kolom-user> <kolom-exp>  -> jumlah akun (buk
 }
 baris() { printf " %s%-6s :%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
 lama_aktif() {   # "up 1 week, 2 days, 3 hours" -> "1 minggu 2 hari"
-  uptime -p 2>/dev/null | sed -E 's/^up //; s/weeks?/minggu/g; s/days?/hari/g; s/hours?/jam/g; s/minutes?/menit/g' \
+  uptime -p 2>/dev/null | sed -E 's/^up //; s/weeks?/week/g; s/days?/day/g; s/hours?/hour/g; s/minutes?/min/g' \
     | awk -F', ' '{print $1 (NF>1 ? " " $2 : "")}'
 }
 backup_umur() {   # umur (hari) backup terbaru, buatan manual maupun otomatis; kosong bila belum ada
@@ -1876,9 +1888,9 @@ dashboard() {
   ip=$(pubip)
   cd=$(cert_days)
   if [[ $cd =~ ^-?[0-9]+$ ]]; then
-    if   (( cd <= 14 )); then cdc="${R}${cd} hari lagi${N}"
-    elif (( cd <= 30 )); then cdc="${Y}${cd} hari lagi${N}"
-    else                      cdc="${G}${cd} hari lagi${N}"; fi
+    if   (( cd <= 14 )); then cdc="${R}${cd} days left${N}"
+    elif (( cd <= 30 )); then cdc="${Y}${cd} days left${N}"
+    else                      cdc="${G}${cd} days left${N}"; fi
   else cdc="-"; fi
 
   read -r s_tot s_act s_lock < <(awk -F'|' 'NF{t++; if($4=="active")a++; if($4=="locked")l++} END{print t+0,a+0,l+0}' "$SSHDB" 2>/dev/null)
@@ -1907,7 +1919,7 @@ dashboard() {
   local hari="" bulan="" sisa="-" x i=0 st="GOOD" tq="" mr=""
   local -a warns=() kiri=() kanan=()
   [[ -n $N ]] && { tq=$'\e[38;5;80m'; mr=$R; }
-  [[ $cd =~ ^-?[0-9]+$ ]] && sisa="${cd} Hari"
+  [[ $cd =~ ^-?[0-9]+$ ]] && sisa="${cd} Days"
   local tls_w=$tq; if [[ $cd =~ ^-?[0-9]+$ ]] && (( cd <= 14 )); then tls_w=$mr; fi
   if command -v vnstat >/dev/null; then read -r hari bulan < <(server_trafik); fi
   [[ -n $bulan ]] && { hari=$(hb "$hari"); bulan=$(hb "$bulan"); }
@@ -1926,6 +1938,7 @@ dashboard() {
   if [[ ${AUTOBACKUP:-off} == on ]] && { [[ -z $bk ]] || (( bk >= 2 )); }; then warns+=("Backup otomatis macet (menu 4)")
   elif [[ -z $bk ]]; then warns+=("Belum ada backup (menu 4)")
   elif (( bk > 7 )); then warns+=("Backup terakhir $bk hari lalu"); fi
+  svc_up fail2ban || warns+=("Layanan fail2ban mati")
   [[ ${WATCHDOG:-on} == off ]] && warns+=("Watchdog mati (menu 6)")
   [[ -f /var/run/reboot-required ]] && warns+=("Server perlu reboot")
   (( mati )) && st="$mati DOWN"
@@ -1966,12 +1979,12 @@ dashboard() {
     fi
     if [[ ${1:-} == menu ]]; then
       sekat "MENU"; menu_block
-      sekat; printf '%*s%s%*s%s\n' 4 "" "$R[ (7) Reboot Server ]$N" $(( W - 39 )) "" "[ (x) Exit ]"
+      sekat; printf '%*s%s%*s%s\n' 4 "" "$R[ (7) Reboot Server ]$N" $(( W - 39 )) "" "$R[ (x) Exit ]$N"
     fi
   } | RATA=kiri bingkai "${BRAND:-TUNNEL MANAGER} - V$VERSION"
 }
 
-backup_teks() { if [[ -z $1 ]]; then echo "belum ada"; elif (( $1 == 0 )); then echo "hari ini"; else echo "$1 hari lalu"; fi; }
+backup_teks() { if [[ -z $1 ]]; then echo "none"; elif (( $1 == 0 )); then echo "today"; else echo "$1 days ago"; fi; }
 
 nama_valid() { local re='^[A-Za-z0-9 ._&-]{1,30}$'; [[ $1 =~ $re ]]; }
 nama_set() {   # nama_set <nama>  ("" = kembali ke bawaan)
@@ -1980,8 +1993,8 @@ nama_set() {   # nama_set <nama>  ("" = kembali ke bawaan)
 }
 nama_menu() {
   local n
-  echo " Judul sekarang: ${BRAND:-TUNNEL MANAGER}"
-  read -rp "Nama usaha baru (- = bawaan, Enter = batal): " n
+  echo " Current Title: ${BRAND:-TUNNEL MANAGER}"
+  read -rp "New Business Name (- = bawaan, Enter = batal): " n
   [[ -n $n ]] || { batal; return 1; }
   [[ $n == - ]] && n=""
   nama_set "$n"
@@ -2014,17 +2027,18 @@ menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
 _svc_status() {
   local s
   for s in ssh dropbear nginx xray sshws cron fail2ban; do
-    if svc_up "$s"; then printf " ${G}●${N} %-10s ${G}aktif${N}\n" "$s"; else printf " ${R}●${N} %-10s ${R}mati${N}\n" "$s"; fi
+    if svc_up "$s"; then printf " ${G}●${N} %-10s ${G}active${N}\n" "$s"; else printf " ${R}●${N} %-10s ${R}down${N}\n" "$s"; fi
   done
   sekat "SERVER"
-  echo " Versi      : $VERSION"
-  echo " Domain     : $DOMAIN"
-  echo " Port SSH   : $(ssh_port)   Dropbear: ${DB_PORTS[*]}"
-  echo " Sertifikat : $(cert_days) hari lagi"
-  echo " Akun SSH   : $(grep -c . "$SSHDB")   Akun Xray: $(grep -c . "$XDB")"
-  echo " Telegram   : $([[ -n ${TG_TOKEN:-} ]] && echo aktif || echo nonaktif)"
+  echo " Version      : $VERSION"
+  echo " Domain       : $DOMAIN"
+  echo " SSH Port     : $(ssh_port)   Dropbear: ${DB_PORTS[*]}"
+  echo " Certificate  : $(cert_days) days left"
+  echo " SSH Accounts : $(grep -c . "$SSHDB")"
+  echo " Xray Accounts: $(grep -c . "$XDB")"
+  echo " Telegram     : $([[ -n ${TG_TOKEN:-} ]] && echo on || echo off)"
 }
-svc_status() { _svc_status "$@" | bingkai "STATUS LAYANAN"; }
+svc_status() { _svc_status "$@" | bingkai "SERVICE STATUS"; }
 
 # =====================================================================
 #  LAYANAN
@@ -2069,7 +2083,7 @@ svc_cert() {
 svc_domain() {
   local new old=$DOMAIN myip dip bak a c
   [[ -n $old ]] || { err "Domain lama tidak terbaca."; return; }
-  read -rp "Domain baru (Enter = batal): " new; [[ -n $new ]] || { batal; return; }
+  read -rp "New Domain (Enter = batal): " new; [[ -n $new ]] || { batal; return; }
   [[ $new =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || { err "Format domain tidak valid."; return; }
   [[ $new == "$old" ]] && { warn "Sama dengan domain sekarang."; return; }
   myip=$(curl -s4 -m 5 ifconfig.me); dip=$(getent ahostsv4 "$new" | awk 'NR==1{print $1}')
@@ -2211,7 +2225,7 @@ settings_menu() {
     opsi 9 "Dropbear Port" 12 "Business Name"
     sekat
     kembali
-    } | KAKI=1 bingkai "SETTINGS"
+    } | bingkai "SETTINGS"
     read -rp "$PILIH" c || return
     act=""
     case $c in
@@ -2302,7 +2316,7 @@ _backup_list() {
   echo "Folder: $BACKUP_DIR"
   ( cd "$BACKUP_DIR" && ls -lht --time-style=long-iso | awk 'NR>1{printf "  %-6s %s %s  %s\n",$5,$6,$7,$8}' )
 }
-backup_list() { _backup_list "$@" | bingkai "DAFTAR BACKUP"; }
+backup_list() { _backup_list "$@" | bingkai "BACKUP LIST"; }
 
 _conf_val() {   # _conf_val <file> <kunci>  -> nilai (hanya karakter aman, tanpa eksekusi)
   local v; v=$(awk -v k="$2" -F= '$1==k{print substr($0,index($0,"=")+1); exit}' "$1" 2>/dev/null)
@@ -2421,7 +2435,7 @@ autobackup_off() {
 }
 backup_auto() {
   local h p1 p2 a
-  echo "Backup otomatis: ${AUTOBACKUP:-off}"
+  echo "Auto Backup: ${AUTOBACKUP:-off}"
   if [[ ${AUTOBACKUP:-off} == on ]]; then
     read -rp "Matikan? [y/N]: " a
     if [[ $a == [yY] ]]; then kunci; autobackup_off; msg "Backup otomatis dimatikan."; return; fi
@@ -2522,7 +2536,7 @@ backup_menu() {
   while true; do
     clear
     {
-    echo " Backup terakhir: $(backup_teks "$(backup_umur)")"
+    echo " Last Backup: $(backup_teks "$(backup_umur)")"
     sekat
     opsi 1 "Create Backup"
     opsi 2 "List Backups"
@@ -2530,7 +2544,7 @@ backup_menu() {
     opsi 4 "Auto Backup (${AUTOBACKUP:-off})"
     sekat
     kembali
-    } | KAKI=1 bingkai "BACKUP & RESTORE"
+    } | bingkai "BACKUP & RESTORE"
     read -rp "$PILIH" c || return
     act=""
     case $c in 1) act=create;; 2) act=list;; 3) act=restore;; 4) act=auto;; 0) return;; x|X) exit 0;; esac
@@ -2557,7 +2571,7 @@ submenu() {   # prefix judul label-menu-8 [label-menu-c]
     opsi $(( k + 1 )) "Unlock Account" $(( k + 3 )) "Reset Credential"
     sekat
     kembali
-    } | KAKI=1 bingkai "$t"
+    } | bingkai "$t"
     read -rp "$PILIH" c || return; c=${c,,}
     act=""
     if [[ -n $lc ]]; then
