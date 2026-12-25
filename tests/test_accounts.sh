@@ -15,13 +15,17 @@ assert_true "trial SSH: durasi 3 jam" '(( diff > 10780 && diff <= 10800 ))'
 assert_contains "trial SSH: user sistem dibuat" "$(cat "$CALLS")" "useradd -M -s /usr/sbin/nologin"
 
 # ---- trial Xray (vmess, 1 hari) ----
-printf '2\n3\n' | xray_trial >/dev/null 2>&1
+printf '1\n3\n' | xray_trial >/dev/null 2>&1
 XU=$(grep '|xray|' "$TRIALDB" | cut -d'|' -f1)
 assert_eq "trial Xray: protokol vmess" "$(db_get "$XDB" 2 "$XU" 1)" vmess
 assert_eq "trial Xray: kuota 1 GB" "$(db_get "$XDB" 2 "$XU" 6)" 1073741824
 assert_eq "trial Xray: masuk config" "$(xclients vmess-ws)" "$XU"
 assert_contains "daftar akun menandai trial dengan *" "$(xray_list | strip)" "active*"
 
+for k in x ""; do
+  n=$(grep -c . "$XDB"); echo "$k" | xray_add >/dev/null 2>&1; rc=$?
+  assert_eq "pilih protokol '$k' = kembali" "$rc $(grep -c . "$XDB")" "3 $n"
+done
 # ---- cron: trial belum habis tidak disentuh ----
 cron
 assert_true "cron: trial belum habis tetap ada" 'db_has "$SSHDB" 1 "$SU" && db_has "$XDB" 2 "$XU"'

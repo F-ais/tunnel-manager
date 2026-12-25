@@ -42,6 +42,6 @@ last=$(grep -E "^(siti|rudi|dewi) " <<<"$out" | tail -1 | awk '{print $1}')
 assert_eq "top: terurut, terbesar di atas" "$first" siti
 assert_eq "top: terkecil di bawah" "$last" dewi
 assert_eq "top: riwayat 7 hari tampil (7 baris bar)" "$(grep -cE '^[0-9]{2}-[0-9]{2} (━|─)' <<<"$out")" 7
-out=$(printf 'tidak_ada\n' | xray_top 2>&1 | strip | sed 's/^ //')
+out=$(printf 'tidak_ada\n' | xray_top 2>&1 | strip)
 assert_contains "top: akun tak dikenal ditolak" "$out" "tidak ditemukan"
 finish
