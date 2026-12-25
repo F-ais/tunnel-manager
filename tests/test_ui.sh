@@ -38,10 +38,10 @@ export COLUMNS=44; torrent_state() { echo on; }
 out=$({ menu_block; echo 0 | submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"; echo 0 | submenu ssh "AKUN SSH" "Batas login" ""; echo 0 | svc_menu; echo 0 | backup_menu; } 2>&1 | strip)
 assert_eq "semua menu muat 44 kolom" "$(maxlen <<<"$out")" 44
 assert_eq "menu SSH tanpa 'Trafik akun'" "$(echo 0 | submenu ssh "AKUN SSH" "Batas login" "" 2>&1 | strip | grep -c 'Trafik akun')" 0
-assert_contains "menu utama: status Telegram" "$(menu_block | strip)" "TELEGRAM (ON)"
+assert_contains "menu utama: status Telegram" "$(menu_block | strip)" "Telegram (on)"
 TG_TOKEN=""; MOTD=off
-assert_contains "menu utama: Telegram off" "$(menu_block | strip)" "TELEGRAM (OFF)"
-assert_contains "menu utama: dasbor login off" "$(menu_block | strip)" "DASBOR LOGIN (OFF)"
+assert_contains "menu utama: Telegram off" "$(menu_block | strip)" "Telegram (off)"
+assert_contains "menu utama: dasbor login off" "$(menu_block | strip)" "Dasbor login (off)"
 
 # ---- menu harus berhenti saat input tertutup (bukan berputar tanpa henti) ----
 assert_terminates "submenu berhenti saat EOF"  submenu xray "AKUN XRAY" "Atur kuota" "Trafik akun"
@@ -85,6 +85,10 @@ assert_contains "menu Xray: 12 = reset" "$(jalan xray 12 "Trafik akun")" AKSI-re
 for k in 8 c; do assert_contains "menu akun: $k = trafik" "$(jalan xray "$k" "Trafik akun")" AKSI-top; done
 watchdog_toggle() { echo AKSI-watchdog; }
 for k in 10 w; do assert_contains "menu layanan: $k = watchdog" "$(printf '%s\n0\n' "$k" | svc_menu 2>&1)" AKSI-watchdog; done
+for m in "submenu ssh J L ''" svc_menu backup_menu log_menu; do
+  assert_eq "x = keluar: $m" "$(eval "( $m <<<x >/dev/null 2>&1; echo lanjut )")" ""
+  assert_eq "0 = kembali: $m" "$(eval "( $m <<<0 >/dev/null 2>&1; echo lanjut )")" lanjut
+done
 # ---- Enter = batal ----
 for f in ask_user ask_days; do
   out=$($f <<<"" 2>&1 | strip); assert_contains "$f: Enter membatalkan" "$out" "Dibatalkan"
@@ -109,13 +113,19 @@ assert_contains "akun Xray: link utuh" "$out" "Link TLS : vless://U1@"
 assert_contains "akun Xray: kuota"     "$out" "tanpa batas"
 echo "siti|xray|$(date -d '2030-01-02 03:04' +%s)" > "$TRIALDB"
 assert_contains "trial: jam habis sebenarnya" "$(xray_show siti | strip | tr -s ' ')" "Berlaku s/d : 2030-01-02 03:04"
+printf "vmess|vina|U9|%s|active|0|0\n" "$FAR" > "$XDB"
+v80=$(xray_link vmess vina U9 80); v443=$(xray_link vmess vina U9)
+assert_eq "VMess 80: port & tanpa TLS" "$(base64 -d <<<"${v80#vmess://}" | jq -r '"\(.port)|\(.tls)|\(.sni)"')" "80||"
+assert_eq "VMess 443: tetap TLS" "$(base64 -d <<<"${v443#vmess://}" | jq -r '"\(.port)|\(.tls)"')" "443|tls"
+for p in vless trojan; do l=$(xray_link $p vina U9 80); assert_contains "$p 80: tanpa TLS" "$l" "@vpn.contoh.com:80?"; assert_not_contains "$p 80: tanpa sni" "$l" "sni="; assert_contains "$p 443: tetap TLS" "$(xray_link $p vina U9)" "security=tls"; done
+assert_contains "layar VMess: link non-TLS" "$(xray_show vina | strip)" "Link non-TLS"
 # ---- halaman utama ----
 export COLUMNS=44; svc_up() { [[ $1 != sshws ]]; }; cert_days() { echo 62; }; rm -f "$BACKUP_DIR"/*
 out=$(dashboard menu | strip)
 assert_contains "home: sshws mati diperingatkan" "$out" "Layanan sshws mati"
 assert_contains "home: belum ada backup" "$(tr -s ' ' <<<"$out")" "BACKUP : belum ada"
-assert_contains "home: tombol reboot" "$out" "(9) REBOOT SERVER"
-assert_contains "home: tombol exit" "$out" "(0) EXIT"
+assert_contains "home: tombol reboot" "$out" "(9) Reboot server"
+assert_contains "home: tombol exit" "$out" "(x) Exit"
 assert_eq "home: muat 44 kolom" "$(maxlen <<<"$out")" 44
 svc_up() { return 0; }; AUTOBACKUP=on; : > "$BACKUP_DIR/auto-backup-x"; touch -d '-5 days' "$BACKUP_DIR/auto-backup-x"
 out=$(dashboard | strip)

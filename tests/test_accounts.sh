@@ -22,10 +22,11 @@ assert_eq "trial Xray: kuota 1 GB" "$(db_get "$XDB" 2 "$XU" 6)" 1073741824
 assert_eq "trial Xray: masuk config" "$(xclients vmess-ws)" "$XU"
 assert_contains "daftar akun menandai trial dengan *" "$(xray_list | strip)" "active*"
 
-for k in x ""; do
+for k in 0 ""; do
   n=$(grep -c . "$XDB"); echo "$k" | xray_add >/dev/null 2>&1; rc=$?
   assert_eq "pilih protokol '$k' = kembali" "$rc $(grep -c . "$XDB")" "3 $n"
 done
+echo x | xray_add >/dev/null 2>&1; assert_eq "pilih protokol x = exit (kode 4)" "$?" 4
 # ---- cron: trial belum habis tidak disentuh ----
 cron
 assert_true "cron: trial belum habis tetap ada" 'db_has "$SSHDB" 1 "$SU" && db_has "$XDB" 2 "$XU"'

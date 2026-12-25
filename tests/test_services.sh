@@ -41,6 +41,8 @@ assert_contains "dengan IPv6: listen [::]:80" "$(cat "$NGINX_CONF")" "listen [::
 assert_contains "dengan IPv6: listen [::]:443" "$(cat "$NGINX_CONF")" "listen [::]:443 ssl http2;"
 assert_contains "lokasi WS: X-Forwarded-For dari \$remote_addr (anti-spoof)" "$(cat "$NGINX_CONF")" 'proxy_set_header X-Forwarded-For $remote_addr;'
 for path in vless vmess trojan ssh-ws; do assert_contains "lokasi /$path ada" "$(cat "$NGINX_CONF")" "location /$path {"; done
+blok80=$(awk '/listen 443/{exit} {print}' "$NGINX_CONF")
+for p in vless vmess trojan; do assert_contains "port 80: /$p tersedia" "$blok80" "location /$p {"; done
 
 # ---- Dropbear: validasi port ----
 USED_PORTS=" 8080 "; port_in_use() { [[ $USED_PORTS == *" $1 "* ]]; }
