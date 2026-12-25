@@ -12,6 +12,22 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [3.8]
+
+### Diperbaiki
+- Domain lewat Cloudflare: Cek Login Xray, batas IP, dan pembatas SSH-WS kini memakai IP asli pelanggan.
+
+### Diubah
+- Cek Login Xray menampilkan jumlah IP dan maksimal 5 alamat.
+
+## [3.7]
+
+### Diperbaiki
+- Sesi Dropbear kini terhitung pada batas login dan Cek Login, serta ikut terputus saat akun dikunci, dihapus, direset, atau kadaluarsa.
+- Akun Xray tidak lagi hilang dari daftar bila gagal dicabut dari konfigurasi (sebelumnya masih bisa dipakai).
+- Notifikasi kuota habis hanya dikirim bila akun benar-benar dinonaktifkan.
+- Ganti password dari menu Info kini memakai kunci data.
+
 ## [3.6]
 
 ### Diubah

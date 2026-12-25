@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=3.6
+VERSION=3.8
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -254,8 +254,30 @@ ssh_port() {   # port OpenSSH (cadangan: 22 bila sshd -T gagal)
   local p; p=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
   [[ $p =~ ^[0-9]+$ ]] && echo "$p" || echo 22
 }
-ssh_kill()     { pkill -KILL -u "$1" 2>/dev/null; return 0; }
-ssh_sessions() { pgrep -u "$1" -f 'sshd(-session)?:|dropbear' 2>/dev/null; }
+# Proses sesi Dropbear tetap milik root, jadi pemiliknya dibaca dari log: "auth succeeded for 'user'".
+dropbear_log() { journalctl -b -q --no-pager -o short _SYSTEMD_UNIT=dropbear.service + SYSLOG_IDENTIFIER=dropbear 2>/dev/null; }
+dropbear_map() {   # -> "pid user" per koneksi yang sudah login (koneksi baru pada PID yang sama menghapus data lama)
+  dropbear_log | awk -v q="'" '
+    { pid="" }
+    match($0, /\[[0-9]+\] [A-Z][a-z][a-z] +[0-9]+ [0-9:]+ /) { pid=substr($0, RSTART+1); sub(/\].*/, "", pid) }
+    pid=="" && match($0, /dropbear\[[0-9]+\]/) { pid=substr($0, RSTART+9, RLENGTH-10) }
+    pid=="" { next }
+    /Child connection from/ { delete u[pid] }
+    index($0, "auth succeeded for " q) { n=$0; sub(".*auth succeeded for " q, "", n); sub(q ".*", "", n); u[pid]=n }
+    END { for (p in u) print p, u[p] }'
+}
+dropbear_sessions() {   # PID sesi Dropbear milik user yang masih hidup
+  local pid name
+  while read -r pid name; do
+    [[ $name == "$1" && $(ps -o comm= -p "$pid" 2>/dev/null) == dropbear ]] && echo "$pid"
+  done <<<"${DB_MAP-$(dropbear_map)}"
+}
+ssh_kill() {
+  local pid DB_MAP; DB_MAP=$(dropbear_map)
+  for pid in $(dropbear_sessions "$1"); do kill -KILL "$pid" 2>/dev/null; done
+  pkill -KILL -u "$1" 2>/dev/null; return 0
+}
+ssh_sessions() { { pgrep -u "$1" -f 'sshd(-session)?:|dropbear' 2>/dev/null; dropbear_sessions "$1"; } | sort -un; }
 
 # ---- tampilan layar akun (tanpa melipat teks, agar link & payload utuh saat disalin) ----
 garis_akun() { garis_g "${1:-─}" $(( $(ui_w) + 2 )); }
@@ -310,7 +332,7 @@ ssh_info() {  # user pass exp limit
     rinci "Port 443" "$host:443@$1:$2"
   fi
   garis_akun
-  rinci "Payload WS" "GET / HTTP/1.1[crlf]Host: $host[crlf]Upgrade: websocket[crlf][crlf]"
+  rinci "Payload WS" "GET / HTTP/1.1[crlf]Host: ${host}[crlf]Upgrade: websocket[crlf][crlf]"
   garis_akun
   masa_akun "$1" "$3"
   kaki
@@ -457,6 +479,7 @@ ssh_view() {   # tampilkan ulang info akun (password tidak disimpan, bisa digant
   read -rp "Atur password baru? [y/N]: " a; [[ $a == [yY] ]] || return
   read -rp "Password baru (kosong = acak): " p
   [[ -z $p ]] && p=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
+  kunci_akun "$SSHDB" 1 || return
   ssh_setpass "$U" "$p"
   evt "Password SSH diganti: $U"
   msg "Password baru:"; ssh_info "$U" "$p" "$(db_get "$SSHDB" 1 "$U" 2)" "$(db_get "$SSHDB" 1 "$U" 3)"
@@ -731,6 +754,10 @@ xray_list() { _xray_list "$@" | bingkai "DAFTAR AKUN XRAY"; }
 
 # Cek login Xray: koneksi & IP asli klien dalam ACTIVE_WINDOW menit terakhir.
 # IP asli tersedia karena Nginx meneruskan X-Forwarded-For dan Xray membacanya.
+ip_ringkas() {   # "a,b,c,..." -> jumlah IP + maksimal 5 alamat
+  awk -F, '{ if($0=="-"){print "-"; exit} s=$1; for(i=2;i<=NF && i<=5;i++) s=s ", " $i
+             printf "%d alamat: %s%s\n", NF, s, (NF>5 ? ", +" NF-5 " lainnya" : "") }' <<<"$1"
+}
 _xray_check() {
   [[ -f $XLOG ]] || { warn "Log Xray tidak ditemukan."; return; }
   local since found=0 local_only=0 p u s exp st q used n last ips
@@ -748,7 +775,7 @@ _xray_check() {
       }
       END{print n+0, (l==""?"-":l), (list==""?"-":list)}' "$XLOG")
     [[ ${n:-0} -gt 0 ]] || continue
-    found=1; printf " %-16s %-8s %-8s %s\n   IP: %s\n" "$u" "$p" "$n" "$last" "$ips"
+    found=1; printf " %-16s %-8s %-8s %s\n   IP: %s\n" "$u" "$p" "$n" "$last" "$(ip_ringkas "$ips")"
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
   [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
@@ -759,7 +786,7 @@ xray_check() { _xray_check "$@" | bingkai "USER XRAY LOGIN"; }
 
 xray_del_core() {
   local p st; p=$(db_get "$XDB" 2 "$1" 1); st=$(db_get "$XDB" 2 "$1" 5)
-  [[ $st == active ]] && xray_client_del "$p" "$1"
+  if [[ $st == active ]]; then xray_client_del "$p" "$1" || return 1; fi
   db_rm "$XDB" 2 "$1"; trial_forget "$1"
   kv_set "$RESETDB" "$1"; kv_set "$IPDB" "$1"
 }
@@ -767,7 +794,8 @@ xray_del() {
   choose "$XDB" 2 xray_list || return
   read -rp "Hapus '$U'? [y/N]: " a; [[ $a == [yY] ]] || return
   kunci_akun "$XDB" 2 || return
-  xray_del_core "$U"; evt "Akun Xray dihapus: $U"; msg "Akun $U dihapus."
+  xray_del_core "$U" || { err "Akun $U belum dihapus, coba lagi."; return 1; }
+  evt "Akun Xray dihapus: $U"; msg "Akun $U dihapus."
 }
 
 xray_lock() {
@@ -1128,7 +1156,9 @@ cron_job() {
       IFS='|' read -r u kind tend <<<"$r"; [[ -z $u ]] && continue
       [[ $tend =~ ^[0-9]+$ ]] && (( tend <= now )) || continue
       if [[ $kind == ssh ]] && db_has "$SSHDB" 1 "$u"; then ssh_del_core "$u"; evt "Akun trial SSH habis & dihapus: $u"
-      elif [[ $kind == xray ]] && db_has "$XDB" 2 "$u"; then xray_del_core "$u"; evt "Akun trial Xray habis & dihapus: $u"
+      elif [[ $kind == xray ]] && db_has "$XDB" 2 "$u"; then
+        xray_del_core "$u" || continue   # gagal: catatan trial disimpan, dicoba lagi 5 menit kemudian
+        evt "Akun trial Xray habis & dihapus: $u"
       fi
       trial_forget "$u"
     done
@@ -1158,11 +1188,12 @@ cron_job() {
     IFS='|' read -r p u s exp st _ _ <<<"$r"; [[ -z $u ]] && continue
     q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7); q=${q:-0}; used=${used:-0}
     if [[ ! $exp > $t ]]; then
-      xray_del_core "$u"; evt "Akun Xray kadaluarsa & dihapus: $u (exp $exp)"; continue
+      xray_del_core "$u" && evt "Akun Xray kadaluarsa & dihapus: $u (exp $exp)"; continue
     fi
     [[ $st == active ]] || continue
     if (( q > 0 && used >= q )); then
-      xray_client_del "$p" "$u" && db_upd "$XDB" 2 "$u" 5 quota
+      xray_client_del "$p" "$u" || continue
+      db_upd "$XDB" 2 "$u" 5 quota
       evt "Kuota Xray habis, akun dinonaktifkan: $u ($(qtxt "$q" "$used"))"
     elif [[ $exp == "$tm" ]]; then
       tg_once "soon:xray:$u" 82800 "Akun Xray $u kadaluarsa besok ($exp)."
@@ -1301,6 +1332,18 @@ has_ipv6() {   # IPv6 aktif di kernel? (sebagian VPS mematikannya; 'listen [::]'
   [[ -s /proc/net/if_inet6 ]] && [[ $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 1) != 1 ]]
 }
 
+# Bila lewat Cloudflare, ambil IP asli pelanggan dari CF-Connecting-IP (hanya dipercaya dari jaringan Cloudflare).
+# Daftar: https://www.cloudflare.com/ips
+cf_realip() {
+  local r
+  for r in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 \
+           190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
+           104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 \
+           2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32; do
+    echo "    set_real_ip_from $r;"
+  done
+  echo "    real_ip_header CF-Connecting-IP;"
+}
 write_nginx() {   # write_nginx <80|full>
   local v6_80="" v6_443=""
   if has_ipv6; then v6_80="    listen [::]:80;"; v6_443="    listen [::]:443 ssl http2;"; fi
@@ -1314,6 +1357,7 @@ EOF
   if [[ $1 == full ]]; then
     sed -i '1i limit_req_zone $binary_remote_addr zone=sshws:10m rate=20r/m;' "$NGINX_CONF"
     cat >> "$NGINX_CONF" <<EOF
+$(cf_realip)
     error_page 418 = @sshws;
     # Xray WebSocket non-TLS (VLESS & Trojan tidak terenkripsi di port ini)
 $(xray_locations)
@@ -1345,6 +1389,8 @@ $v6_443
     ssl_certificate     /etc/letsencrypt/live/$DOMAIN/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/$DOMAIN/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+
+$(cf_realip)
 
     error_page 418 = @sshws;
     location / {
