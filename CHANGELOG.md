@@ -12,6 +12,59 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.8]
+
+### Diubah
+- Daftar akun Xray: 2 baris per akun.
+- Cek Login Xray menampilkan alamat IP hanya bila lebih dari 3 atau melewati batas.
+- Info akun Xray tidak lagi menampilkan IP aktif.
+
+## [4.7]
+
+### Diubah
+- Cek Login Xray: jumlah IP berwarna kuning (lebih dari 3) atau merah (melewati batas IP akun); pemakaian hari ini putih.
+
+## [4.6]
+
+### Diubah
+- Cek Login Xray: kolom disebar rata selebar garis (kiri, tengah, rata kanan).
+
+## [4.5]
+
+### Diubah
+- Cek Login Xray ringkas: 2 baris per akun. Daftar alamat IP pindah ke Info akun.
+
+## [4.4]
+
+### Diubah
+- Cek Login Xray jauh lebih cepat untuk banyak akun (log dibaca sekali).
+
+## [4.3]
+
+### Diubah
+- Judul kolom PROTO menjadi PROTOKOL; nama protokol ditulis VMess, VLESS, Trojan.
+
+## [4.2]
+
+### Diubah
+- Daftar akun, Cek Login, dan Trafik akun tampil di halaman sendiri.
+- Cek Login Xray: kolom REQ/5MNT dihapus, AKTIF menjadi TERAKHIR.
+
+## [4.1]
+
+### Diubah
+- Cek Login Xray menampilkan IP satu per baris (maksimal 5), tidak lagi terlipat.
+
+## [4.0]
+
+### Diubah
+- Cek Login Xray: warna per informasi, label sejajar, sisa kuota dan masa aktif, judul kolom REQ/5MNT.
+
+## [3.9]
+
+### Ditambahkan
+- Cek Login Xray menampilkan pemakaian hari ini dan kuota tiap akun aktif.
+
 ## [3.8]
 
 ### Diperbaiki
