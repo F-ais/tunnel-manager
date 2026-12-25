@@ -1657,6 +1657,7 @@ bingkai() {   # isi dari stdin; bingkai [judul] [subjudul]  -> kotak selebar ui_
       tunda=0; label=""
     fi
     isi=1; plain=${line//$'\e['*([0-9;])m/}
+    [[ -n $N ]] && line=$'\e[38;5;252m'${line//"$N"/"$N"$'\e[38;5;252m'}$N
     if (( ${#plain} <= W )); then
       printf '%s%s%*s%s\n' "$ki" "$line" $(( W - ${#plain} )) "" "$ka"
     else   # terlalu panjang: dilipat (tanpa warna) agar garis kanan tetap lurus
@@ -1696,7 +1697,7 @@ exp_soon() {   # exp_soon <file> <kolom-user> <kolom-exp>  -> akun yang kadaluar
   echo "${out%, }"
 }
 
-baris() { printf " %s%-8s%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
+baris() { printf " %s%-6s :%s %s\n" "$D" "$1" "$N" "$2"; }   # baris "label  nilai" di dasbor
 lama_aktif() {   # "up 1 week, 2 days, 3 hours" -> "1 minggu 2 hari"
   uptime -p 2>/dev/null | sed -E 's/^up //; s/weeks?/minggu/g; s/days?/hari/g; s/hours?/jam/g; s/minutes?/menit/g' \
     | awk -F', ' '{print $1 (NF>1 ? " " $2 : "")}'
@@ -1813,17 +1814,26 @@ dashboard() {
   baris "TLS"    "$cdc"
   baris "OS"     "${os:-?}"
   baris "Aktif"  "${up:--}"
+  sekat
   baris "CPU"  "$(mkbar "$cpu" "$BW") $(printf '%3d%%' "$cpu")  ${cores} core"
   baris "RAM"  "$(mkbar "$ram_p" "$BW") $(printf '%3d%%' "$ram_p")  $(awk -v a="${ram_u:-0}" -v b="${ram_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1024, b/1024}')"
   baris "Disk" "$(mkbar "${disk_p:-0}" "$BW") $(printf '%3d%%' "${disk_p:-0}")  $(awk -v a="${disk_u:-0}" -v b="${disk_t:-0}" 'BEGIN{printf "%.1f/%.1f GB", a/1048576, b/1048576}')"
   baris "Backup" "$bt"
+  } | bingkai
+  {
   sekat "LAYANAN"
-  local grid=""; n=0
+  # satu baris + kesimpulan; layar sempit: tiga per baris
+  local grid=" " hasil="${G}BAIK${N}" per=6
+  (( mati )) && hasil="${R}${mati} MATI${N}"
+  (( W >= 54 )) || per=3
+  n=0
   for sv in ssh dropbear nginx xray sshws cron; do
-    if svc_up "$sv"; then grid+=" ${G}●${N} "; else grid+=" ${R}●${N} "; fi
-    grid+=$(printf '%-11s' "$sv")
-    (( ++n % 3 == 0 )) && { echo "${grid%%+( )}"; grid=""; }
+    if svc_up "$sv"; then grid+="${G}●${N} $sv "; else grid+="${R}●${N} $sv "; fi
+    (( ++n % per == 0 && n < 6 )) && { echo "${grid% }"; grid=" "; }
   done
+  if (( per == 6 )); then echo "$grid${C}│${N} $hasil"; else echo "${grid% }"; sekat; echo " Status : $hasil"; fi
+  } | bingkai
+  {
   # angka terkunci/kuota hanya ditulis bila ada
   local ks="" kx=""
   (( ${s_lock:-0} )) && ks+=" · ${Y}${s_lock} kunci${N}"
@@ -1837,12 +1847,12 @@ dashboard() {
     local sv_hari="" sv_bulan=""
     read -r sv_hari sv_bulan < <(server_trafik)
     if [[ -n $sv_bulan ]]; then
-      kanan=("$(printf " %sHari ini %s  %s" "$D" "$N" "$(hb "$sv_hari")")" "$(printf " %sBulan ini%s  %s" "$D" "$N" "$(hb "$sv_bulan")")")
+      kanan=("$(printf " %sHari ini  :%s %s" "$D" "$N" "$(hb "$sv_hari")")" "$(printf " %sBulan ini :%s %s" "$D" "$N" "$(hb "$sv_bulan")")")
     else
       kanan=(" ${D}Sedang mengumpulkan${N}" " ${D}data${N}")
     fi
   else
-    kanan=("$(baris "Xray" "$(hb "$(traffic_get "$(today)")")")" "$(baris "Kemarin" "$(hb "$(traffic_get "$(date -d yesterday +%F)")")")")
+    kanan=("$(baris "Xray" "$(hb "$(traffic_get "$(today)")")")" "$(baris "Kmrn" "$(hb "$(traffic_get "$(date -d yesterday +%F)")")")")
   fi
   akun_trafik
   akun_habis
