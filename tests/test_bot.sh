@@ -201,7 +201,7 @@ out=$(bot_cmd "/akun ssh")
 assert_true "urut: yang cepat habis di atas" '[[ $out == *segera*lama* ]]'
 assert_contains "urut: tanda hampir habis" "$out" "⚠️"
 r=$(bot_ringkas); assert_contains "ringkasan: jumlah akun" "$r" "SSH: 2 akun"
-assert_contains "ringkasan: hampir habis" "$r" "Habis ≤3 hari: 1"
+assert_contains "ringkasan: hampir habis" "$r" "1 akun habis dalam 7 hari"
 bot_klik m:cek; bot_klik k:ssh; bot_klik b; assert_eq "kembali: ke pilih jenis" "$BOT_TUNGGU" pilihjenis
 bot_klik k:ssh; bot_klik u:lama; assert_contains "aksi: tombol di detail" "$(<"$SENT")" '"e:renew:ssh:lama"'
 bot_klik e:renew:ssh:lama; assert_eq "aksi: minta hari" "$BOT_TUNGGU" hari
