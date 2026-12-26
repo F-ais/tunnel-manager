@@ -12,6 +12,17 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.26]
+
+### Ditambah
+- Bot: menu "Akan habis" (`/habis`) dengan tombol perpanjang per akun, dan tombol "Bantuan".
+- Bot: home menampilkan status layanan, peringatan 7 hari, dan jam pembaruan; keyboard 4x3 dengan tombol "Backup"; nama bulan berbahasa Indonesia; "Info" menjadi "Daftar".
+- Bot: judul langkah saat membuat akun, masa aktif saat memperpanjang, dan indikator "mengetik".
+
+### Diubah
+- Bot: status menampilkan uptime, semua layanan (termasuk fail2ban), dan bar disk/RAM.
+- Bot: daftar akun menampilkan sisa hari dan keterangan ikon; bantuan dikelompokkan.
+
 ## [4.25]
 
 ### Diubah
