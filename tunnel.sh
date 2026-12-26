@@ -2162,7 +2162,7 @@ xray_top() {
   [[ -s $XDB ]] || { warn "Belum ada akun Xray."; return; }
   kunci; xray_collect; buka
   local -A W=()
-  local cut7 t u b p s exp st q used td wk dua isi rows="" sum7=0 sumd=0 max=0 i d v pct
+  local cut7 t u b p s exp st q used td wk dua isi warna rows="" sum7=0 sumd=0 max=0 i d v pct
   cut7=$(date -d "-6 days" +%F); t=$(today)
   while read -r u b; do W[$u]=$b; done < <(awk -F'[:|]' -v c="$cut7" '$1>=c{w[$2]+=$3} END{for(k in w) print k, w[k]}' "$USAGE" 2>/dev/null)
   while IFS='|' read -r p u s exp st q used; do
@@ -2180,26 +2180,31 @@ xray_top() {
     [[ -n $u ]] && nama+=("$u")
   done < <(printf '%s' "$rows" | sort -rn | head -15)
   {
-  printf " %s%-*s%8s%s\n" "$C$B" $(( kanan - 8 )) USERNAME PROTOCOL "$N"
+  printf " %s%-*s%8s%s\n" "$C$B" $(( kanan - 9 )) USERNAME PROTOCOL "$N"
   sekat
   for u in "${nama[@]}"; do
     no=$(( no + 1 ))
     proto=$(db_get "$XDB" 2 "$u" 1); q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7)
     td=$(db_get "$USAGE" 1 "$t:$u" 2 2>/dev/null)
     printf " %s%2d.%s %s%-*s%s%8s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$proto")"
-    if (( ${q:-0} > 0 )); then dua="quota $(hb "$q")"; else dua="quota unlimited"; fi
+    warna=$G   # warna kuota: hijau aman, kuning >= 80%, merah habis
+    if (( ${q:-0} > 0 )); then
+      dua="quota $(hb "$q")"
+      if (( ${used:-0} >= q )); then warna=$R; elif (( ${used:-0} * 100 >= q * 80 )); then warna=$Y; fi
+    else dua="quota unlimited"; fi
     if (( ${used:-0} == 0 && ${td:-0} == 0 && ${W[$u]:-0} == 0 )); then   # belum dipakai: cukup satu baris
       kiri="belum ada pemakaian"
+      printf "     %s%s%s%*s%s%s%s\n" "$D" "$kiri" "$N" $(( lebar - ${#kiri} - ${#dua} )) "" "$warna" "$dua" "$N"
     else
       kiri="today $(hb "${td:-0}")"; isi="7 days $(hb "${W[$u]:-0}")"
-      printf "     %s%*s\n" "$kiri" $(( lebar - ${#kiri} )) "$isi"
+      printf "     %stoday%s %s%*s%s7 days%s %s\n" "$D" "$N" "${kiri#today }" $(( lebar - ${#kiri} - ${#isi} )) "" "$D" "$N" "${isi#7 days }"
       kiri="total $(hb "${used:-0}")"
+      printf "     %stotal%s %s%*s%s%s%s\n" "$D" "$N" "${kiri#total }" $(( lebar - ${#kiri} - ${#dua} )) "" "$warna" "$dua" "$N"
     fi
-    printf "     %s%*s\n" "$kiri" $(( lebar - ${#kiri} )) "$dua"
   done
   sekat
   kiri="All today: $(hb "$sumd")"
-  printf " %s%*s\n" "$kiri" $(( kanan - ${#kiri} )) "7 days: $(hb "$sum7")"
+  printf " %s%*s\n" "$kiri" $(( kanan - 1 - ${#kiri} )) "7 days: $(hb "$sum7")"
   (( jml <= no )) || echo " Tampil $no dari $jml akun (terbesar 7 hari)"
   echo " total = sejak kuota terakhir di-reset"
   } | bingkai "XRAY TRAFFIC"
