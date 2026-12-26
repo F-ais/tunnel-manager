@@ -12,6 +12,31 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.20]
+
+### Diubah
+- Dasbor: daftar nama di bawah `EXPIRING` dihapus; jumlahnya tetap tampil.
+
+## [4.19]
+
+### Ditambah
+- Bot: akun bisa dipilih lewat tombol (8 per halaman) untuk cek, perpanjang, kunci, buka, hapus, batas login, dan kuota.
+- Pengingat H-1 kadaluarsa punya tombol Perpanjang (bila bot admin aktif).
+
+## [4.18]
+
+### Diubah
+- Bot: pertanyaan, menu lama, dan ketikan dihapus setelah selesai. Kartu akun, perpanjangan, dan hasil kelola tetap tersimpan; daftar, status, dan pesan salah hilang pada tindakan berikutnya.
+
+## [4.17]
+
+### Ditambah
+- Bot: daftar akun, user login, trafik, kunci/buka, hapus, batas login, kuota, restart layanan, dan kirim backup terenkripsi.
+- Bot: konfirmasi untuk hapus, kunci, dan restart; daftar perintah di tombol "/" Telegram.
+
+### Diubah
+- Navigasi tombol bot memperbarui pesan yang sama, tidak menumpuk pesan baru.
+
 ## [4.16]
 
 ### Ditambah

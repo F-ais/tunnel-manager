@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.16
+VERSION=4.20
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -120,7 +120,7 @@ conf_set() {   # conf_set KEY VALUE
 tg_send() {
   [[ -n ${TG_TOKEN:-} && -n ${TG_CHAT:-} ]] || return 0
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_TOKEN" \
-    | curl -s -m 8 -o /dev/null -K - -d "chat_id=$TG_CHAT" --data-urlencode "text=$1" || true
+    | curl -s -m 8 -o /dev/null -K - -d "chat_id=$TG_CHAT" --data-urlencode "text=$1" ${2:+--data-urlencode "reply_markup=$2"} || true
 }
 tg_send_file() {   # tg_send_file <file> <keterangan>
   [[ -n ${TG_TOKEN:-} && -n ${TG_CHAT:-} ]] || return 1
@@ -133,7 +133,11 @@ tg_once() {    # tg_once <kunci> <detik> <pesan>   -> kirim maksimal sekali per 
   last=$(awk -v k="$1" '$1==k{print $2}' "$f")
   if [[ -n $last ]] && (( now - last < $2 )); then return 0; fi
   { grep -v "^$1 " "$f"; echo "$1 $now"; } > "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"
-  tg_send "[${DOMAIN:-$(hostname)}] $3"
+  tg_send "[${DOMAIN:-$(hostname)}] $3" "${4:-}"
+}
+tg_aksi_renew() {   # tg_aksi_renew <ssh|xray> <user>  -> tombol untuk notifikasi (hanya bila bot admin aktif)
+  [[ ${BOT:-off} == on && ${TG_CHAT:-} =~ ^[0-9]+$ ]] && ! is_trial "$2" || return 0
+  printf '{"inline_keyboard":[[{"text":"📅 Perpanjang 30 hari","callback_data":"w:%s:%s"},{"text":"Hari lain","callback_data":"h:%s:%s"}]]}' "$1" "$2" "$1" "$2"
 }
 evt() { log "$*"; tg_send "[${DOMAIN:-$(hostname)}] $*"; }   # catat + kirim ke Telegram
 
@@ -156,7 +160,18 @@ Kirim /menu untuk tombol, atau ketik perintah:
 /cek user
 /perpanjang user hari [ssh|xray]
 /status
+/akun [ssh|xray]  daftar akun
+/online  user yang sedang login
+/trafik  pemakaian Xray
+/kunci user [ssh|xray]
+/buka user [ssh|xray]
+/hapus user [ssh|xray]
+/limit user jumlah  (batas login SSH)
+/kuota user GB  (kuota Xray)
+/restart layanan|semua
+/backup  (kirim backup terenkripsi)
 
+/kunci, /hapus, dan /restart selalu minta konfirmasi.
 Contoh: /ssh budi 30
 H
 }
@@ -263,6 +278,102 @@ bot_status() {
   echo "👥 Akun SSH: $(grep -c . "$SSHDB") · Xray: $(grep -c . "$XDB")"
 }
 
+# ---------- bot: info, kelola, server ----------
+bot_akun() {   # bot_akun [ssh|xray]
+  local u exp lim st p s q used n
+  if [[ ${1:-} != xray ]]; then
+    n=$(grep -c . "$SSHDB"); echo "🔐 $(tb "Akun SSH") ($n)"
+    while IFS='|' read -r u exp lim st; do
+      [[ -n $u ]] || continue
+      [[ $st == active ]] && s="🟢" || s="🔒"
+      [[ $lim == 0 ]] && lim="∞"
+      echo "$s $(ts "$u") · s/d $(LC_ALL=C date -d "$exp" '+%d %b') · limit $lim"
+    done < "$SSHDB"
+  fi
+  if [[ ${1:-} != ssh ]]; then
+    n=$(grep -c . "$XDB"); echo "🚀 $(tb "Akun Xray") ($n)"
+    while IFS='|' read -r p u s exp st q used; do
+      [[ -n $u ]] || continue
+      [[ $st == active ]] && s="🟢" || s="🔒"
+      echo "$s $(ts "$u") · $(nama_proto "$p") · s/d $(LC_ALL=C date -d "$exp" '+%d %b') · $(qtxt "${q:-0}" "${used:-0}")"
+    done < "$XDB"
+  fi
+}
+
+bot_online() {
+  echo "🔐 $(tb "SSH online")"
+  ( bot_env; ip_daftar() { :; }; _ssh_check ) 2>&1 | sed '/^─/d;/USERNAME/d;s/^ /• /'
+  echo "🚀 $(tb "Xray online") (${ACTIVE_WINDOW} menit terakhir)"
+  ( bot_env; kunci; xray_collect; buka ) >/dev/null 2>&1
+  local since out=""
+  since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
+  [[ -f $XLOG ]] && out=$(awk -v s="$since" '
+    (($1" "$2) >= s) && $(NF-1)=="email:" {
+      u=$NF; ip=""
+      for(i=3;i<=NF;i++) if($i=="from"){ip=$(i+1); break}
+      sub(/^(tcp|udp):/,"",ip); sub(/:[0-9]+$/,"",ip)
+      seen[u]=1; if(ip!="" && !((u,ip) in d)){d[u,ip]=1; n[u]++}
+    }
+    END{for(u in seen) printf "• %s · %d IP\n", u, n[u]}' "$XLOG" | sort)
+  echo "${out:-Tidak ada user Xray yang aktif.}"
+}
+
+bot_trafik() {
+  [[ -s $XDB ]] || { echo "Belum ada akun Xray."; return; }
+  ( bot_env; kunci; xray_collect; buka ) >/dev/null 2>&1
+  local cut7 t p u s exp st q used td wk rows=""
+  cut7=$(date -d "-6 days" +%F); t=$(today)
+  while IFS='|' read -r p u s exp st q used; do
+    [[ -n $u ]] || continue
+    td=$(awk -F'|' -v k="$t:$u" '$1==k{n+=$2} END{printf "%.0f", n}' "$USAGE" 2>/dev/null)
+    wk=$(awk -F'[:|]' -v c="$cut7" -v u="$u" '$1>=c && $2==u{n+=$3} END{printf "%.0f", n}' "$USAGE" 2>/dev/null)
+    rows+="${wk:-0} ${td:-0} ${used:-0} $u"$'\n'
+  done < "$XDB"
+  echo "📈 $(tb "Trafik Xray") (15 teratas, 7 hari)"
+  while read -r wk td used u; do
+    [[ -n $u ]] || continue
+    echo "👤 $(ts "$u")"
+    echo "   hari ini $(hb "$td") · 7 hari $(hb "$wk") · total $(hb "$used")"
+  done < <(printf '%s' "$rows" | sort -rn | head -15)
+}
+
+bot_jenis() {   # bot_jenis <user> [ssh|xray]  -> $JENIS; gagal = pesan sudah dicetak
+  local s=0 v=0
+  db_has "$SSHDB" 1 "$1" && s=1; db_has "$XDB" 2 "$1" && v=1
+  (( s + v )) || { echo "Akun $1 tidak ada."; return 1; }
+  case ${2:-} in
+    ssh)  (( s )) || { echo "Akun $1 tidak ada di SSH."; return 1; }; JENIS=ssh;;
+    xray) (( v )) || { echo "Akun $1 tidak ada di Xray."; return 1; }; JENIS=xray;;
+    "")   (( s + v == 1 )) || { echo "$1 ada di SSH dan Xray. Tambahkan jenisnya: ssh atau xray."; return 1; }
+          if (( s )); then JENIS=ssh; else JENIS=xray; fi;;
+    *)    echo "Jenis: ssh atau xray."; return 1;;
+  esac
+}
+
+bot_aksi() {   # bot_aksi <user> <fungsi-akun> [baris-jawaban...]  -> jalankan fungsi menu untuk user itu
+  local nama=$1 fn=$2; shift 2
+  ( bot_env
+    choose() { U=$nama; }
+    printf '%s\n' "$@" | "$fn" ) 2>&1 | bot_rapikan | sed -E '/^Current Quota:/d;/^ *\[[0-9]\] /d'
+}
+
+bot_restart() {   # bot_restart <layanan|semua>
+  if [[ $1 == semua ]]; then ( bot_env; svc_restart_all ) 2>&1 | bot_rapikan; return; fi
+  [[ " ${SERVICES[*]} " == *" $1 "* ]] || { echo "Layanan: ${SERVICES[*]} atau semua."; return; }
+  ( bot_env; kunci; if svc_restart "$1" >/dev/null 2>&1; then msg "$1 di-restart."; else err "$1 gagal di-restart."; fi ) 2>&1
+}
+
+bot_backup() {   # passphrase diambil dari server, tidak pernah lewat chat
+  local pw=""
+  [[ -r $BACKUP_PASS ]] && IFS= read -r pw < "$BACKUP_PASS"
+  [[ -n $pw ]] || { echo "Passphrase backup belum diatur. Aktifkan dulu backup otomatis lewat menu Backup di VPS."; return; }
+  ( bot_env; kunci
+    backup_make "$pw" tunnel-backup || { err "Backup gagal."; exit; }
+    buka
+    if tg_send_file "$BK_FILE" "Backup ${DOMAIN:-$(hostname)} $(date +%F)"; then msg "Backup terenkripsi terkirim."
+    else err "Backup tersimpan di VPS ($BK_FILE), tetapi gagal dikirim."; fi ) 2>&1
+}
+
 bot_cmd() {   # bot_cmd "<teks pesan>"  -> teks balasan
   local -a a
   read -ra a <<<"${1,,}"
@@ -271,9 +382,16 @@ bot_cmd() {   # bot_cmd "<teks pesan>"  -> teks balasan
   case $c in
     /start|/help) bot_bantuan; return;;
     /status) bot_status; return;;
+    /akun) bot_akun "$u"; return;;
+    /online) bot_online; return;;
+    /trafik) bot_trafik; return;;
+    /backup) bot_backup; return;;
+    /restart) bot_restart "$u"; return;;
     /ssh|/vmess|/vless|/trojan|/perpanjang)
       [[ $u =~ $re_u ]] || { echo "Username 3-16 karakter, diawali huruf. Contoh: $c budi 30"; return; }
       [[ $h =~ $re_h ]] && (( h <= 3650 )) || { echo "Jumlah hari 1-3650. Contoh: $c budi 30"; return; };;
+    /kunci|/buka|/hapus|/limit|/kuota)
+      [[ $u =~ $re_u ]] || { echo "Contoh: $c budi"; return; };;
     /cek) [[ $u =~ $re_u ]] || { echo "Contoh: /cek budi"; return; };;
     /trial) ;;
     *) echo "Perintah tidak dikenal. Kirim /help"; return;;
@@ -294,6 +412,22 @@ bot_cmd() {   # bot_cmd "<teks pesan>"  -> teks balasan
           ( bot_env; xray_trial <<<"$n"$'\n'"$j" ) 2>&1 | bot_rapikan;;
         *) echo "Contoh: /trial ssh  atau  /trial vmess 3";;
       esac;;
+    /kunci|/buka|/hapus)
+      local JENIS
+      bot_jenis "$u" "$h" || return
+      case $c in
+        /kunci) bot_aksi "$u" "${JENIS}_lock";;
+        /buka)  bot_aksi "$u" "${JENIS}_unlock";;
+        /hapus) bot_aksi "$u" "${JENIS}_del" y;;
+      esac;;
+    /limit)
+      [[ $h =~ ^[0-9]{1,2}$ ]] || { echo "Contoh: /limit budi 2  (0 = tanpa batas)"; return; }
+      db_has "$SSHDB" 1 "$u" || { echo "Akun SSH $u tidak ada."; return; }
+      bot_aksi "$u" ssh_extra "$h";;
+    /kuota)
+      [[ $h =~ ^[0-9]{1,6}(\.[0-9]{1,2})?$ ]] || { echo "Contoh: /kuota budi 100  (GB, 0 = tanpa batas)"; return; }
+      db_has "$XDB" 2 "$u" || { echo "Akun Xray $u tidak ada."; return; }
+      bot_aksi "$u" xray_extra 1 "$h";;
     /cek)
       db_has "$SSHDB" 1 "$u" || db_has "$XDB" 2 "$u" || { echo "Akun $u tidak ada."; return; }
       ( bot_env
@@ -316,7 +450,9 @@ bot_html() {   # kirim satu pesan; penanda diubah jadi HTML
   local t=$1
   t=${t//&/\&amp;}; t=${t//</\&lt;}; t=${t//>/\&gt;}
   t=${t//$'\001'/<b>}; t=${t//$'\002'/</b>}; t=${t//$'\003'/<code>}; t=${t//$'\004'/</code>}
-  bot_api sendMessage 10 -o /dev/null -d "chat_id=$TG_CHAT" -d parse_mode=HTML -d disable_web_page_preview=true --data-urlencode "text=$t"
+  local r
+  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" -d parse_mode=HTML -d disable_web_page_preview=true --data-urlencode "text=$t")
+  r=$(bot_id "$r"); [[ -z $r ]] || BOT_TERKIRIM+=("$r")
 }
 
 bot_kirim() {   # pesan panjang dipecah per baris (batas Telegram 4096 karakter)
@@ -330,32 +466,142 @@ bot_kirim() {   # pesan panjang dipecah per baris (batas Telegram 4096 karakter)
 
 # ---------- bot: tombol & tanya-jawab (tombol hanya menyusun perintah untuk bot_cmd) ----------
 BOT_ALUR=""; BOT_TUNGGU=""; BOT_WAKTU=0   # perintah yang sedang disusun, isian yang ditunggu, waktu terakhir
+BOT_MSG=""; BOT_KODE=""                   # pesan bertombol yang baru diklik; kode konfirmasi
+
+BOT_SAMPAH=()     # pertanyaan, menu, dan ketikan: dihapus begitu tidak dipakai
+BOT_SEMENTARA=()  # hasil yang cukup dilihat sekali (daftar, status, pesan salah)
+BOT_TERKIRIM=()   # id pesan hasil yang baru saja dikirim
+BOT_MASUK=""      # id pesan ketikan yang sedang diproses
+
+bot_id() { jq -r '.result.message_id // empty' 2>/dev/null <<<"$1"; }
+
+bot_hapus() {   # bot_hapus <id...>
+  local j
+  (( $# )) || return 0
+  j=$(IFS=,; echo "[$*]")
+  bot_api deleteMessages 10 -o /dev/null -d "chat_id=$TG_CHAT" -d "message_ids=$j"
+}
+
+bot_buang_sementara() { bot_hapus "${BOT_SEMENTARA[@]}"; BOT_SEMENTARA=(); }
+
+bot_penting() {   # bot_penting "<perintah>" "<hasil>"  -> hasil yang tetap tersimpan di chat
+  case ${1%% *} in
+    /ssh|/vmess|/vless|/trojan|/trial|/cek|/perpanjang|/kunci|/buka|/hapus|/limit|/kuota|/restart|/backup)
+      [[ $2 == *"✅"* || $2 == *"AKUN "* ]];;
+    *) return 1;;
+  esac
+}
+
+bot_minta() {   # bot_minta "<perintah>"  -> jalankan hanya setelah tombol Ya
+  local c u x
+  local y
+  read -r c u x y <<<"$1"
+  BOT_ALUR=$1; BOT_TUNGGU=ya; BOT_KODE=$(date +%s)-$RANDOM
+  local tanya
+  case $c in
+    /hapus)   tanya="⚠️ Hapus akun $u${x:+ ($x)}? Tidak bisa dibatalkan.";;
+    /kunci)   tanya="Kunci akun $u${x:+ ($x)}?";;
+    /perpanjang) tanya="Perpanjang akun $u ($y) $x hari?";;
+    /restart) tanya="Restart $u? Koneksi user bisa terputus sebentar.";;
+  esac
+  bot_tombol "$tanya" "✅ Ya=y:$BOT_KODE|✖️ Batal=x"
+}
+
+bot_ketik() {   # perintah yang diketik; yang berisiko dikonfirmasi dulu
+  local -a a
+  read -ra a <<<"${1,,}"
+  local c=${a[0]%%@*} u=${a[1]:-} x=${a[2]:-} JENIS out
+  case $c in
+    /hapus|/kunci)
+      if [[ $u =~ ^[a-z][a-z0-9_-]{2,15}$ ]]; then
+        out=$(bot_jenis "$u" "$x") || { bot_jalankan "$1"; return; }
+        bot_minta "$c $u${x:+ $x}"; return
+      fi;;
+    /restart)
+      [[ -n $u && " ${SERVICES[*]} semua " == *" $u "* ]] && { bot_minta "$c $u"; return; };;
+  esac
+  bot_jalankan "$1"
+}
+
+bot_daftar_perintah() {   # daftar di tombol "/" Telegram
+  local j
+  j=$(printf '%s\n' menu:"Menu tombol" akun:"Daftar akun" online:"User sedang login" trafik:"Trafik Xray" status:"Status server" \
+        cek:"Info akun" perpanjang:"Perpanjang akun" kunci:"Kunci akun" buka:"Buka kunci" hapus:"Hapus akun" \
+        limit:"Batas login SSH" kuota:"Kuota Xray" restart:"Restart layanan" backup:"Kirim backup" help:"Bantuan" \
+      | jq -Rsc 'split("\n") | map(select(length>0) | split(":") | {command: .[0], description: .[1]})')
+  bot_api setMyCommands 10 -o /dev/null --data-urlencode "commands=$j" || true
+}
 
 bot_tombol() {   # bot_tombol <teks> "Label=data|Label=data" ["baris 2" ...]
   local t=$1 kb; shift
   kb=$(printf '%s\n' "$@" | jq -Rsc '{inline_keyboard: (split("\n") | map(select(length>0) | split("|") | map(split("=") | {text: .[0], callback_data: .[1]})))}')
-  bot_api sendMessage 10 -o /dev/null -d "chat_id=$TG_CHAT" --data-urlencode "text=$t" --data-urlencode "reply_markup=$kb"
+  local r="" id="" x lama=()
+  local data=(-d "chat_id=$TG_CHAT" --data-urlencode "text=$t" --data-urlencode "reply_markup=$kb")
+  if [[ -n $BOT_MSG ]]; then   # ubah pesan yang diklik; bila sudah hilang, kirim baru
+    r=$(bot_api editMessageText 10 -d "message_id=$BOT_MSG" "${data[@]}")
+    if jq -e '.ok == false' >/dev/null 2>&1 <<<"$r"; then r=""; else id=$BOT_MSG; fi
+    BOT_MSG=""
+  fi
+  if [[ -z $id ]]; then r=$(bot_api sendMessage 10 "${data[@]}"); id=$(bot_id "$r"); fi
+  # hanya satu pesan bertombol di layar: pertanyaan lama & ketikan pengguna dihapus
+  for x in "${BOT_SAMPAH[@]}"; do [[ $x == "$id" ]] || lama+=("$x"); done
+  bot_hapus "${lama[@]}"
+  BOT_SAMPAH=(); [[ -z $id ]] || BOT_SAMPAH=("$id")
 }
 
 bot_reset() { BOT_ALUR=""; BOT_TUNGGU=""; }
 
 bot_menu() {
   bot_reset
-  bot_tombol "${1:-🖥 ${DOMAIN:-Server} — pilih menu:}" "🔐 Buat SSH=m:ssh|🚀 Buat Xray=m:xray" "⏱ Trial=m:trial|🔍 Cek akun=m:cek" "📅 Perpanjang=m:renew|📊 Status=m:status"
+  bot_tombol "${1:-🖥 ${DOMAIN:-Server} — pilih menu:}" "🔐 Buat SSH=m:ssh|🚀 Buat Xray=m:xray" "⏱ Trial=m:trial|🔍 Cek akun=m:cek" "📅 Perpanjang=m:renew|📊 Status=m:status" "👥 Info=m:info|🛠 Kelola=m:kelola" "⚙️ Server=m:server"
 }
 
 bot_tanya() {   # bot_tanya <user|hari|kuota>
   BOT_TUNGGU=$1
   case $1 in
-    user)  bot_tombol "Ketik username (3-16 karakter, diawali huruf):" "✖️ Batal=x";;
+    user)  case ${BOT_ALUR%% *} in
+             /cek|/perpanjang|/kunci|/buka|/hapus|/limit|/kuota) bot_pilih 0;;
+             *) bot_tombol "Ketik username (3-16 karakter, diawali huruf):" "✖️ Batal=x";;
+           esac;;
     hari)  bot_tombol "Berapa hari? Tekan atau ketik angkanya:" "7=d:7|30=d:30|60=d:60|90=d:90" "✖️ Batal=x";;
     kuota) bot_tombol "Kuota (GB)? Tekan atau ketik angkanya:" "Tanpa batas=q:0|50=q:50|100=q:100|200=q:200" "✖️ Batal=x";;
   esac
 }
 
+bot_nama() {   # bot_nama <perintah>  -> akun yang cocok untuk perintah itu, tanpa nama ganda
+  local f='1'
+  case $1 in /kunci) f='$0=="active"';; /buka) f='$0!="active"';; esac
+  { [[ $1 == /kuota ]] || awk -F'|' '$1!=""{print $1 "|" $4}' "$SSHDB"
+    [[ $1 == /limit ]] || awk -F'|' '$2!=""{print $2 "|" $5}' "$XDB"
+  } | awk -F'|' "{n=\$1; \$0=\$2} $f && !d[n]++{print n}" | sort
+}
+
+bot_pilih() {   # bot_pilih <halaman>  -> tombol akun, 8 per halaman
+  local -a nama baris=() nav=()
+  local i h=$1 per=8 hal
+  mapfile -t nama < <(bot_nama "${BOT_ALUR%% *}")
+  (( ${#nama[@]} )) || { bot_menu "Tidak ada akun yang bisa dipilih. Pilih menu:"; return; }
+  hal=$(( (${#nama[@]} + per - 1) / per ))
+  (( h < hal )) || h=$(( hal - 1 ))
+  for (( i = h * per; i < (h + 1) * per && i < ${#nama[@]}; i += 2 )); do
+    baris+=("${nama[i]}=u:${nama[i]}")
+    (( i + 1 >= ${#nama[@]} )) || baris[-1]+="|${nama[i+1]}=u:${nama[i+1]}"
+  done
+  (( h == 0 )) || nav+=("⬅️ Sebelumnya=g:$(( h - 1 ))")
+  (( h + 1 >= hal )) || nav+=("Berikutnya ➡️=g:$(( h + 1 ))")
+  (( ${#nav[@]} == 0 )) || baris+=("$(IFS='|'; echo "${nav[*]}")")
+  bot_tombol "Pilih akun atau ketik username ($(( h + 1 ))/$hal):" "${baris[@]}" "✖️ Batal=x"
+}
+
 bot_jalankan() {   # bot_jalankan "<perintah>"  -> kirim hasil lalu tombol menu
   bot_reset
-  bot_kirim "$(bot_cmd "$1" </dev/null)"
+  local hasil cmd=${1,,}
+  hasil=$(bot_cmd "$1" </dev/null)
+  # pertanyaan & ketikan selesai dipakai; menu baru dikirim di bawah hasil
+  bot_hapus "${BOT_SAMPAH[@]}"; BOT_SAMPAH=(); BOT_MSG=""
+  BOT_TERKIRIM=()
+  bot_kirim "$hasil"
+  bot_penting "$cmd" "$hasil" || BOT_SEMENTARA=("${BOT_TERKIRIM[@]}")
   bot_menu "Lanjut?"
 }
 
@@ -368,11 +614,19 @@ bot_isi() {   # bot_isi <nilai>  -> isi langkah yang sedang ditunggu
       case $c in
         /ssh)    db_has "$SSHDB" 1 "$v" && { bot_tombol "User $v sudah ada. Ketik nama lain:" "✖️ Batal=x"; return; };;
         /vmess|/vless|/trojan) db_has "$XDB" 2 "$v" && { bot_tombol "User $v sudah ada. Ketik nama lain:" "✖️ Batal=x"; return; };;
+        /limit)  db_has "$SSHDB" 1 "$v" || { bot_tombol "Akun SSH $v tidak ada. Ketik lagi:" "✖️ Batal=x"; return; };;
+        /kuota)  db_has "$XDB" 2 "$v" || { bot_tombol "Akun Xray $v tidak ada. Ketik lagi:" "✖️ Batal=x"; return; };;
         *)       (( ada )) || { bot_tombol "Akun $v tidak ada. Ketik lagi:" "✖️ Batal=x"; return; };;
       esac
       BOT_ALUR+=" $v"
       case $c in
-        /cek) bot_jalankan "$BOT_ALUR";;
+        /cek|/buka|/kunci|/hapus)
+          if [[ $c != /cek ]] && db_has "$SSHDB" 1 "$v" && db_has "$XDB" 2 "$v"; then
+            BOT_TUNGGU=jenis; bot_tombol "$v ada di SSH dan Xray. Pilih:" "SSH=r:ssh|Xray=r:xray" "✖️ Batal=x"
+          elif [[ $c == /kunci || $c == /hapus ]]; then bot_minta "$BOT_ALUR"
+          else bot_jalankan "$BOT_ALUR"; fi;;
+        /limit) BOT_TUNGGU=limit; bot_tombol "Batas login? Tekan atau ketik angkanya:" "Tanpa batas=n:0|1=n:1|2=n:2|3=n:3" "✖️ Batal=x";;
+        /kuota) bot_tanya kuota;;
         /perpanjang)
           if db_has "$SSHDB" 1 "$v" && db_has "$XDB" 2 "$v"; then
             BOT_TUNGGU=jenis; bot_tombol "$v ada di SSH dan Xray. Perpanjang yang mana?" "SSH=r:ssh|Xray=r:xray" "✖️ Batal=x"
@@ -388,6 +642,9 @@ bot_isi() {   # bot_isi <nilai>  -> isi langkah yang sedang ditunggu
     kuota)
       [[ $v =~ ^[0-9]{1,6}(\.[0-9]{1,2})?$ ]] || { bot_tanya kuota; return; }
       bot_jalankan "$BOT_ALUR $v";;
+    limit)
+      [[ $v =~ ^[0-9]{1,2}$ ]] || { bot_tombol "Ketik angka 0-99:" "✖️ Batal=x"; return; }
+      bot_jalankan "$BOT_ALUR $v";;
     *) bot_menu "Gunakan tombol di bawah:";;
   esac
 }
@@ -396,8 +653,20 @@ bot_klik() {   # bot_klik <data tombol>
   local k=${1%%:*} v=${1#*:}
   (( $(date +%s) - BOT_WAKTU <= 300 )) || bot_reset   # tanya-jawab yang ditinggal 5 menit dibatalkan
   BOT_WAKTU=$(date +%s)
+  bot_buang_sementara
   case $1 in
     x)        bot_menu "Dibatalkan. Pilih menu:";;
+    u:*|g:*)
+      [[ $BOT_TUNGGU == user ]] || { bot_menu "Tombol sudah kedaluwarsa. Pilih menu:"; return; }
+      if [[ $k == u ]]; then bot_isi "$v"; else [[ $v =~ ^[0-9]{1,4}$ ]] && bot_pilih "$v"; fi;;
+    w:ssh:*|w:xray:*|h:ssh:*|h:xray:*)   # tombol pada notifikasi
+      local j=${v%%:*} u=${v#*:} db=$SSHDB kol=1
+      BOT_MSG=""   # notifikasinya dibiarkan tersimpan
+      [[ $j == ssh ]] || { db=$XDB; kol=2; }
+      bot_reset
+      db_has "$db" "$kol" "$u" || { bot_menu "Akun $u sudah tidak ada. Pilih menu:"; return; }
+      if [[ $k == w ]]; then bot_minta "/perpanjang $u 30 $j"
+      else BOT_ALUR="/perpanjang $u $j"; bot_tanya hari; fi;;
     m:ssh)    BOT_ALUR=/ssh; bot_tanya user;;
     m:xray)   bot_reset; BOT_TUNGGU=proto; bot_tombol "Pilih protokol:" "VMess=p:vmess|VLESS=p:vless|Trojan=p:trojan" "✖️ Batal=x";;
     m:trial)  bot_reset; BOT_TUNGGU=tipe; bot_tombol "Trial apa?" "SSH=t:ssh|VMess=t:vmess" "VLESS=t:vless|Trojan=t:trojan" "✖️ Batal=x";;
@@ -415,7 +684,25 @@ bot_klik() {   # bot_klik <data tombol>
       bot_jalankan "$BOT_ALUR $v";;
     r:ssh|r:xray)
       [[ $BOT_TUNGGU == jenis ]] || { bot_menu "Tombol sudah kedaluwarsa. Pilih menu:"; return; }
-      BOT_ALUR+=" $v"; bot_tanya hari;;
+      BOT_ALUR+=" $v"
+      case ${BOT_ALUR%% *} in
+        /kunci|/hapus) bot_minta "$BOT_ALUR";;
+        /buka) bot_jalankan "$BOT_ALUR";;
+        *) bot_tanya hari;;
+      esac;;
+    m:info)   bot_reset; bot_tombol "Info:" "👥 Daftar akun=c:akun|🟢 User login=c:online" "📈 Trafik=c:trafik" "⬅️ Menu=x";;
+    m:kelola) bot_reset; bot_tombol "Kelola akun:" "🔒 Kunci=a:kunci|🔓 Buka=a:buka" "👥 Batas login=a:limit|📊 Kuota=a:kuota" "🗑 Hapus=a:hapus" "⬅️ Menu=x";;
+    m:server) bot_reset; bot_tombol "Server:" "🔄 Restart=m:restart|💾 Backup=c:backup" "⬅️ Menu=x";;
+    m:restart) bot_reset; bot_tombol "Restart layanan mana?" "xray=s:xray|nginx=s:nginx|dropbear=s:dropbear" "ssh=s:ssh|sshws=s:sshws|cron=s:cron" "fail2ban=s:fail2ban|Semua=s:semua" "⬅️ Menu=x";;
+    c:akun|c:online|c:trafik|c:backup) bot_jalankan "/$v";;
+    a:kunci|a:buka|a:limit|a:kuota|a:hapus) bot_reset; BOT_ALUR=/$v; bot_tanya user;;
+    s:*)      bot_reset; bot_minta "/restart $v";;
+    n:*)
+      [[ $BOT_TUNGGU == limit ]] || { bot_menu "Tombol sudah kedaluwarsa. Pilih menu:"; return; }
+      bot_isi "$v";;
+    y:*)      # kode konfirmasi harus cocok: tombol Ya lama tidak boleh menjalankan permintaan baru
+      [[ $BOT_TUNGGU == ya && $v == "$BOT_KODE" ]] || { bot_menu "Konfirmasi sudah kedaluwarsa. Pilih menu:"; return; }
+      bot_jalankan "$BOT_ALUR";;
     d:*|q:*)
       if [[ ($k == d && $BOT_TUNGGU == hari) || ($k == q && $BOT_TUNGGU == kuota) ]]; then bot_isi "$v"
       else bot_menu "Tombol sudah kedaluwarsa. Pilih menu:"; fi;;
@@ -430,15 +717,19 @@ bot_proses() {   # bot_proses <chat> <pengirim> <waktu> <teks>
   [[ -n $4 ]] || return 0
   (( $(date +%s) - BOT_WAKTU <= 300 )) || bot_reset
   BOT_WAKTU=$(date +%s)
+  bot_buang_sementara
+  [[ -z $BOT_MASUK ]] || BOT_SAMPAH+=("$BOT_MASUK")
+  BOT_MASUK=""
   case ${4,,} in
-    /start|/menu) bot_menu;;
-    /*) bot_reset; bot_kirim "$(bot_cmd "$4" </dev/null)";;   # perintah ketik tetap bisa
+    /start) bot_daftar_perintah; bot_menu;;
+    /menu) bot_menu;;
+    /*) bot_reset; bot_ketik "$4";;   # perintah ketik tetap bisa
     *) if [[ -n $BOT_TUNGGU ]]; then bot_isi "$4"; else bot_menu; fi;;
   esac
 }
 
 bot_run() {
-  local r off="" f=$BASE/bot.offset id chat from waktu teks
+  local r off="" f=$BASE/bot.offset id chat from waktu klik mid teks
   [[ -f $f ]] && off=$(<"$f")
   while :; do
     load_conf
@@ -448,15 +739,17 @@ bot_run() {
       off=$(jq -r '(.result[-1].update_id // -1) + 1' <<<"$r"); echo "$off" > "$f"; continue
     fi
     r=$(bot_api getUpdates 65 -d "offset=$off" -d timeout=50) && jq -e .ok >/dev/null 2>&1 <<<"$r" || { sleep 10; continue; }
-    while IFS=$'\t' read -r id chat from waktu klik teks; do
+    while IFS=$'\t' read -r id chat from waktu klik mid teks; do
       off=$(( id + 1 )); echo "$off" > "$f"   # dicatat dulu: perintah tidak pernah dijalankan dua kali
-      if [[ $klik == - ]]; then bot_proses "$chat" "$from" "$waktu" "$teks"
+      if [[ $klik == - ]]; then BOT_MASUK=""; [[ $mid == 0 ]] || BOT_MASUK=$mid; bot_proses "$chat" "$from" "$waktu" "$teks"
       elif [[ $chat == "$TG_CHAT" && $from == "$TG_CHAT" ]]; then
         bot_api answerCallbackQuery 8 -o /dev/null -d "callback_query_id=$klik"
+        BOT_MSG=""; [[ $mid == 0 ]] || BOT_MSG=$mid
         bot_klik "$teks"
+        BOT_MSG=""
       else log "(bot) tombol ditolak dari id $from"; fi
     done < <(jq -r '.result[] | (.callback_query) as $k | (if $k then $k.message else .message end) as $m
-                    | [.update_id, ($m.chat.id // 0), (($k.from // $m.from).id // 0), ($m.date // 0), ($k.id // "-"),
+                    | [.update_id, ($m.chat.id // 0), (($k.from // $m.from).id // 0), ($m.date // 0), ($k.id // "-"), ($m.message_id // 0),
                        (($k.data // $m.text // "") | gsub("[\t\r\n]+"; " "))] | @tsv' <<<"$r")
   done
 }
@@ -477,6 +770,7 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 U
+  bot_daftar_perintah
   systemctl daemon-reload; systemctl enable tunnel-bot; systemctl restart tunnel-bot
 }
 
@@ -979,17 +1273,6 @@ xray_patch() {
               "$(xray_patch_filter)"
 }
 
-exp_names() {   # "Nama: a, b, +2" untuk akun (bukan trial) yang habis <= 3 hari, tanpa nama ganda
-  local u n=0 out="" lain=0
-  while read -r u; do
-    if (( ++n <= 3 )); then out+="$u, "; else lain=$(( lain + 1 )); fi
-  done < <(awk -F'|' -v t="$(today)" -v d="$(date -d "+3 days" +%F)" -v tf="$TRIALDB" -v s="$SSHDB" '
-    BEGIN{while((getline l < tf)>0){split(l,a,"|"); trial[a[1]]=1}}
-    { u=(FILENAME==s)?$1:$2; e=(FILENAME==s)?$2:$4 }
-    NF && e>t && e<=d && !(u in trial) && !seen[u]++ {print u}' "$SSHDB" "$XDB" 2>/dev/null)
-  (( lain )) && out+="+$lain, "
-  echo "Nama     : ${out%, }"
-}
 is_trial()      { [[ -f $TRIALDB ]] && db_has "$TRIALDB" 1 "$1"; }
 trial_forget()  { [[ -f $TRIALDB ]] && db_rm "$TRIALDB" 1 "$1"; return 0; }
 trial_pick() {   # pilih durasi -> $TRIAL_SECS
@@ -1644,7 +1927,7 @@ cron_job() {
     if [[ ! $exp > $t ]]; then
       ssh_del_core "$u"; evt "Akun SSH kadaluarsa & dihapus: $u (exp $exp)"; continue
     fi
-    [[ $exp == "$tm" ]] && tg_once "soon:ssh:$u" 82800 "Akun SSH $u kadaluarsa besok ($exp)."
+    [[ $exp == "$tm" ]] && tg_once "soon:ssh:$u" 82800 "Akun SSH $u kadaluarsa besok ($exp)." "$(tg_aksi_renew ssh "$u")"
     if [[ $st == active && $lim =~ ^[0-9]+$ && $lim -gt 0 ]]; then
       n=$(ssh_sessions "$u" | wc -l)
       if (( n > lim )); then
@@ -1670,7 +1953,7 @@ cron_job() {
       db_upd "$XDB" 2 "$u" 5 quota
       evt "Kuota Xray habis, akun dinonaktifkan: $u ($(qtxt "$q" "$used"))"
     elif [[ $exp == "$tm" ]]; then
-      tg_once "soon:xray:$u" 82800 "Akun Xray $u kadaluarsa besok ($exp)."
+      tg_once "soon:xray:$u" 82800 "Akun Xray $u kadaluarsa besok ($exp)." "$(tg_aksi_renew xray "$u")"
     fi
   done
 }
@@ -2374,7 +2657,6 @@ dashboard() {
       (( e_ssh )) && printf -v kr '%-8s : %s' EXPIRING "$e_ssh"
       (( e_x )) && printf -v kn '%-8s : %s' EXPIRING "$e_x"
       printf ' %s%-*s%s%s\n' "$R" $(( kol - 1 )) "$kr" "$kn" "$N"
-      printf ' %s%s%s\n' "$R" "$(exp_names)" "$N"
     fi
     if (( ${#warns[@]} )); then
       sekat "WARNING"
