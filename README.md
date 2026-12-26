@@ -138,6 +138,8 @@ tersebut, lalu masukkan token dan chat ID. Notifikasi dikirim saat akun dibuat,
 diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login terlampaui,
 serta pengingat satu hari sebelum akun kadaluarsa.
 
+Menu **3) Telegram > 6** mengisi kontak pelanggan yang tampil di kartu akun dan pesan pengingat.
+
 ### Bot admin
 
 Aktifkan lewat menu **3) Telegram > 5** atau `tunnel bot on`. Bot hanya menjawab chat pribadi dengan Chat ID yang

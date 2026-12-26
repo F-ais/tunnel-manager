@@ -12,6 +12,21 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.27]
+
+### Tampilan bot
+- Ringkasan menu bergaya dasbor dengan nama toko (judul skrip).
+- Kartu akun menampilkan nama toko dan, bila diisi, kontak pelanggan.
+- Keyboard menu bisa dilipat.
+
+### Ditambah
+- Tombol "Pengingat" di menu "Akan habis": pesan siap salin untuk pelanggan.
+- Menu Telegram > 6: kontak pelanggan.
+
+### Diperbaiki
+- Akun yang lewat masa aktif tampil "lewat N hari".
+- `/cek` untuk nama yang ada di SSH dan Xray kini menampilkan tombol aksi.
+
 ## [4.26]
 
 ### Navigasi
