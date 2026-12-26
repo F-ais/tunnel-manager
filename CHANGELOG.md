@@ -12,6 +12,24 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.24]
+
+### Ditambah
+- Bot: ringkasan di menu utama, tombol Kembali di tiap langkah, dan tombol aksi setelah Cek akun.
+
+### Diubah
+- Bot: daftar akun diurutkan menurut masa aktif, dengan tanda untuk yang habis <= 3 hari; baris SSH diringkas.
+
+## [4.23]
+
+### Diubah
+- Bot: daftar akun Xray dikelompokkan per protokol dengan baris lebih pendek.
+
+## [4.21]
+
+### Diubah
+- Bot: info, cek, perpanjang, dan kelola akun dipisah antara SSH dan Xray.
+
 ## [4.20]
 
 ### Diubah
