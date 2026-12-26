@@ -12,12 +12,19 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.28]
+
+### Ditambah
+- Masa tenggang (bawaan 3 hari): akun SSH/Xray yang habis dinonaktifkan dulu, baru dihapus. Atur dengan `tunnel tenggang 0-30`. Akun trial tetap langsung dihapus.
+- Daftar "Akan habis" berhalaman, 10 akun per halaman.
+
 ## [4.27]
 
 ### Tampilan bot
 - Ringkasan menu bergaya dasbor dengan nama toko (judul skrip).
 - Kartu akun menampilkan nama toko dan, bila diisi, kontak pelanggan.
 - Keyboard menu bisa dilipat.
+- Menu utama memisahkan akun yang sudah lewat, tanpa kalimat ajakan dan tanpa garis bila tak bertombol.
 
 ### Ditambah
 - Tombol "Pengingat" di menu "Akan habis": pesan siap salin untuk pelanggan.

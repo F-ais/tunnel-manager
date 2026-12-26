@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.27
+VERSION=4.28
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -101,7 +101,7 @@ load_db_ports() {   # DB_PORTS dari conf (DROPBEAR_PORTS="109 143"); bila rusak,
 }
 load_conf() {
   DOMAIN=""; EMAIL=""; TG_TOKEN=""; TG_CHAT=""; MOTD=""; TORRENT=""; DROPBEAR_PORTS=""
-  WATCHDOG=""; AUTOBACKUP=""; REPORT=""; BRAND=""; KONTAK=""; BOT=""
+  WATCHDOG=""; AUTOBACKUP=""; REPORT=""; BRAND=""; KONTAK=""; TENGGANG=${TENGGANG_BAWAAN:-3}; BOT=""
   # shellcheck disable=SC1090
   [[ -f $CONF ]] && source "$CONF"
   load_db_ports
@@ -365,31 +365,37 @@ bot_habis_data() {   # baris "exp|jenis|user" untuk akun (bukan trial) yang habi
 bot_pengingat() {   # bot_pengingat <ssh|xray> <user>  -> teks siap salin untuk pelanggan
   local exp kapan teks
   exp=$(bot_exp "$1" "$2")
-  if (( $(bot_sisa "$exp") < 0 )); then kapan="sudah habis pada"; else kapan="akan habis pada"; fi
+  if (( $(bot_sisa "$exp") <= 0 )); then kapan="sudah habis pada"; else kapan="akan habis pada"; fi
   teks="Halo $2 👋"$'\n'"Akun $(bot_nj "$1") Anda di $(bot_toko) $kapan $(bot_tgl "$exp")."$'\n'"Balas pesan ini untuk perpanjang ya. Terima kasih 🙏"
   [[ -z ${KONTAK:-} ]] || teks+=$'\n'"Kontak: $KONTAK"
   echo "✉️ Ketuk teks di bawah untuk menyalin:"
   ts "$teks"; echo
 }
 
-bot_habis() {   # daftar akan habis, tiap akun punya tombol perpanjang
-  local exp j u n=0 teks="" baris=()
+bot_habis() {   # bot_habis [halaman]  -> 10 akun per halaman, tiap akun punya tombol
+  local exp j u n=0 teks="" baris=() nav=() h=${1:-0} per=10 hal total tanda
   bot_reset
+  total=$(bot_habis_data | grep -c .)
+  if (( total == 0 )); then bot_tombol "✅ Tidak ada akun yang habis dalam 7 hari." "⬅️ Kembali=x"; return; fi
+  hal=$(( (total + per - 1) / per ))
+  (( h < hal )) || h=$(( hal - 1 ))
   while IFS='|' read -r exp j u; do
     [[ -n $u ]] || continue
     n=$(( n + 1 ))
-    (( n <= 10 )) || continue
-    teks+=$'\n'"⚠️ $u ($(bot_nj "$j")) · $(bot_sisa_teks "$exp")"
+    (( n > h * per && n <= (h + 1) * per )) || continue
+    if (( $(bot_sisa "$exp") <= 0 )); then tanda="⛔"; else tanda="⚠️"; fi
+    teks+=$'\n'"$tanda $u ($(bot_nj "$j")) · $(bot_sisa_teks "$exp")"
     baris+=("📅 $u · $(bot_nj "$j")=h:$j:$u|✉️ Pengingat=r:$j:$u")
   done < <(bot_habis_data)
-  if (( n == 0 )); then bot_tombol "✅ Tidak ada akun yang habis dalam 7 hari." "⬅️ Kembali=x"; return; fi
-  (( n <= 10 )) || teks+=$'\n'"… dan $(( n - 10 )) akun lain (lihat 📋 Daftar)."
-  bot_tombol "⏳ Habis dalam 7 hari: $n akun$teks"$'\n\n'"Tekan akun untuk memperpanjang:" "${baris[@]}" "⬅️ Kembali=x"
+  (( h == 0 )) || nav+=("⬅️ Sebelumnya=o:$(( h - 1 ))")
+  (( h + 1 >= hal )) || nav+=("Berikutnya ➡️=o:$(( h + 1 ))")
+  (( ${#nav[@]} == 0 )) || baris+=("$(IFS='|'; echo "${nav[*]}")")
+  bot_tombol "⏳ Habis dalam 7 hari: $total akun ($(( h + 1 ))/$hal)$teks"$'\n\n'"Tekan akun untuk memperpanjang:" "${baris[@]}" "⬅️ Kembali=x"
 }
 
 # ---------- bot: info, kelola, server ----------
 bot_tanda() {   # bot_tanda <status> <exp> <batas-3-hari>
-  if [[ $1 != active ]]; then echo "🔒"; elif [[ ! $2 > $3 ]]; then echo "⚠️"; else echo "🟢"; fi
+  if [[ $1 == expired ]]; then echo "⛔"; elif [[ $1 != active ]]; then echo "🔒"; elif [[ ! $2 > $3 ]]; then echo "⚠️"; else echo "🟢"; fi
 }
 bot_akun() {   # bot_akun [ssh|xray]  -> yang paling cepat habis di atas
   local u exp lim st p sec q used n t3 pr isi
@@ -413,7 +419,7 @@ bot_akun() {   # bot_akun [ssh|xray]  -> yang paling cepat habis di atas
       [[ -z $isi ]] || printf '%s\n%s' "$(tb "$(nama_proto "$pr")")" "$isi"
     done
   fi
-  echo "🟢 aktif · ⚠️ habis ≤3 hari · 🔒 terkunci"
+  echo "🟢 aktif · ⚠️ habis ≤3 hari · ⛔ sudah habis · 🔒 terkunci"
 }
 bot_kuota() {   # bot_kuota <kuota-byte> <pakai-byte>  -> "1.5/100 GB" atau "1.5 GB/∞"
   awk -v q="$1" -v u="$2" 'function g(b){ s=sprintf("%.1f", b/1073741824); sub(/\.0$/,"",s); return s }
@@ -672,7 +678,8 @@ bot_tombol() {   # bot_tombol <teks> "Label=data|Label=data" ["baris 2" ...]
   local t=$1 kb; shift
   kb=$(printf '%s\n' "$@" | jq -Rsc '{inline_keyboard: (split("\n") | map(select(length>0) | split("|") | map(split("=") | {text: .[0], callback_data: .[1]})))}')
   local r="" id="" x lama=()
-  local data=(-d "chat_id=$TG_CHAT" --data-urlencode "text=$t"$'\n'"$BOT_GARIS")
+  (( $# == 0 )) || t+=$'\n'"$BOT_GARIS"   # garis hanya perlu untuk melebarkan tombol
+  local data=(-d "chat_id=$TG_CHAT" --data-urlencode "text=$t")
   (( $# == 0 )) || data+=(--data-urlencode "reply_markup=$kb")
   if [[ -n $BOT_MSG ]]; then   # ubah pesan yang diklik; bila sudah hilang, kirim baru
     r=$(bot_api editMessageText 10 -d "message_id=$BOT_MSG" "${data[@]}")
@@ -697,7 +704,8 @@ bot_ringkas() {   # ringkasan di atas menu utama
     END{n=0; for(k in o)n++; print n}')
   since=$(date -d "-${ACTIVE_WINDOW} min" '+%Y/%m/%d %H:%M:%S')
   [[ -f $XLOG ]] && on_x=$(tail -n 20000 "$XLOG" | awk -v s="$since" '(($1" "$2) >= s) && $(NF-1)=="email:" {o[$NF]=1} END{n=0; for(k in o)n++; print n}')
-  habis=$(bot_habis_data | grep -c .)
+  local lewat
+  read -r lewat habis < <(bot_habis_data | awk -F'|' -v t="$(today)" '$1<=t{l++; next}{h++} END{print l+0, h+0}')
   for sv in "${SERVICES[@]}"; do svc_up "$sv" || mati+=("$sv"); done
   echo "⚡ $(bot_toko)"
   echo "Panel Admin · ${DOMAIN:-Server}"
@@ -710,6 +718,7 @@ bot_ringkas() {   # ringkasan di atas menu utama
   disk=$(bot_disk); ram=$(bot_ram)
   [[ ! $disk =~ ^[0-9]+$ ]] || (( disk <= 85 )) || echo "⚠️ Disk hampir penuh: ${disk}%"
   [[ ! $ram =~ ^[0-9]+$ ]] || (( ram <= 85 )) || echo "⚠️ RAM tinggi: ${ram}%"
+  (( ! lewat )) || echo "⛔ $lewat akun sudah lewat"
   (( ! habis )) || echo "⏳ $habis akun habis dalam 7 hari"
   echo
   echo "🕒 $(bot_tgl now '+%d %b, %H.%M')"
@@ -747,7 +756,7 @@ bot_menu() {   # ringkasan server; tombolnya ada di keyboard bawah
   [[ -f $BASE/bot.papan ]] || bot_papan
   local akun=()
   [[ -z ${2:-} ]] || akun=("⬅️ Kembali ke akun=z:$2")
-  bot_tombol "$(bot_ringkas)"$'\n\n'"${1:-Pilih menu di bawah 👇}" ${akun[@]+"${akun[@]}"}
+  bot_tombol "$(bot_ringkas)${1:+$'\n\n'$1}" ${akun[@]+"${akun[@]}"}
 }
 bot_ada() { if [[ $1 == ssh ]]; then db_has "$SSHDB" 1 "$2"; else db_has "$XDB" 2 "$2"; fi; }   # bot_ada <ssh|xray> <user>
 bot_akun_terkait() {   # bot_akun_terkait <perintah...>  -> "jenis:user" yang baru saja diurus, bila jelas
@@ -797,7 +806,8 @@ bot_aksi_menu() {   # bot_aksi_menu <user> <ssh|xray>  -> tombol aksi di bawah d
   local u=$1 j=$2 st kunci extra
   if [[ $j == ssh ]]; then st=$(db_get "$SSHDB" 1 "$u" 4); extra="👥 Batas login=e:limit:ssh:$u"
   else st=$(db_get "$XDB" 2 "$u" 5); extra="📊 Kuota=e:kuota:xray:$u"; fi
-  if [[ $st == active ]]; then kunci="🔒 Kunci=e:kunci:$j:$u"; else kunci="🔓 Buka=e:buka:$j:$u"; fi
+  if [[ $st == expired ]]; then kunci="✉️ Pengingat=r:$j:$u"
+  elif [[ $st == active ]]; then kunci="🔒 Kunci=e:kunci:$j:$u"; else kunci="🔓 Buka=e:buka:$j:$u"; fi
   bot_reset
   local qr=()
   [[ $j != xray ]] || qr=("📷 QR TLS=e:qrtls:xray:$u|📷 QR non-TLS=e:qrntls:xray:$u")
@@ -810,7 +820,7 @@ bot_qr() {   # bot_qr <user> [80]  -> kirim QR link Xray sebagai foto; berkas se
   p=$(db_get "$XDB" 2 "$u" 1); s=$(db_get "$XDB" 2 "$u" 3)
   link=$(xray_link "$p" "$u" "$s" $port)
   [[ -z $port ]] || ket="non-TLS 80"
-  [[ $(db_get "$XDB" 2 "$u" 5) == active ]] || ket+=" · akun terkunci"
+  [[ $(db_get "$XDB" 2 "$u" 5) == active ]] || ket+=" · akun tidak aktif"
   f=$(mktemp) || return 1
   if printf '%s' "$link" | qrencode -t PNG -s 8 -m 4 -o "$f"; then   # lewat stdin: link tidak tampil di daftar proses
     r=$(bot_api sendPhoto 30 -F "chat_id=$TG_CHAT" -F "photo=@$f;filename=qr.png;type=image/png" -F "caption=$(nama_proto "$p") $u · $ket")
@@ -914,7 +924,7 @@ bot_jalankan() {   # bot_jalankan "<perintah>"  -> kirim hasil lalu tombol menu
   else
     local terkait=""
     ! bot_penting "$cmd" "$hasil" || terkait=$(bot_akun_terkait "${a[@]}")
-    bot_menu "Lanjut?" "$terkait"
+    bot_menu "" "$terkait"
   fi
 }
 
@@ -999,6 +1009,7 @@ bot_klik() {   # bot_klik <data tombol>
       db_has "$db" "$kol" "$u" || { bot_menu "Akun $u sudah tidak ada. Pilih menu:"; return; }
       if [[ $k == w ]]; then bot_minta "/perpanjang $u 30 $j"
       else BOT_ALUR="/perpanjang $u $j"; bot_tanya hari; fi;;
+    o:*)      [[ $v =~ ^[0-9]{1,4}$ ]] && { bot_reset; bot_habis "$v"; };;
     r:ssh:*|r:xray:*)   # pesan pengingat untuk disalin ke pelanggan
       local j=${v%%:*} u=${v#*:}
       bot_reset
@@ -1811,6 +1822,7 @@ _xray_list() {
       active) kata=active; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
       locked) kata=locked; warna=$R;;
       quota)  kata="over quota"; warna=$Y;;
+      expired) kata=habis; warna=$R;;
       *)      kata=$st; warna=$Y;;
     esac
     printf " %s%2d.%s %s%-*s%s%-8s%*s%s● %s%s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$p")" \
@@ -1933,6 +1945,7 @@ xray_renew() {
   db_upd "$XDB" 2 "$U" 4 "$exp"
   if (( ${q:-0} > 0 && ${used:-0} >= ${q:-0} )); then
     habis=1
+    [[ $st != expired ]] || db_upd "$XDB" 2 "$U" 5 quota
   elif [[ $st != active ]]; then
     xray_client_add "$p" "$U" "$s" || return
     db_upd "$XDB" 2 "$U" 5 active
@@ -2248,6 +2261,16 @@ write_cron() {
   chmod 644 "$CRON_FILE"
 }
 
+tgl_hapus() { date -d "$1 +${TENGGANG:-0} days" +%F; }   # tgl_hapus <exp>  -> kapan akun dihapus
+lewat_tenggang() {   # lewat_tenggang <user> <exp>; akun trial tidak punya masa tenggang
+  is_trial "$1" || [[ ! $(tgl_hapus "$2") > $(today) ]]
+}
+kabar_tenggang() {   # kabar_tenggang <ssh|xray> <user> <exp>
+  local m
+  m="Akun $(bot_nj "$1") $2 habis dan dinonaktifkan. Dihapus pada $(tgl_hapus "$3") bila tidak diperpanjang."
+  log "$m"; tg_send "[${DOMAIN:-$(hostname)}] $m" "$(tg_aksi_renew "$1" "$2")"
+}
+
 cron_job() {
   exec 9>"$LOCK"; flock -w 60 9 || exit 0
   load_conf
@@ -2274,7 +2297,11 @@ cron_job() {
   for r in "${rows[@]}"; do
     IFS='|' read -r u exp lim st <<<"$r"; [[ -z $u ]] && continue
     if [[ ! $exp > $t ]]; then
-      ssh_del_core "$u"; evt "Akun SSH kadaluarsa & dihapus: $u (exp $exp)"; continue
+      if lewat_tenggang "$u" "$exp"; then ssh_del_core "$u"; evt "Akun SSH kadaluarsa & dihapus: $u (exp $exp)"
+      elif [[ $st == active ]]; then
+        usermod -L "$u"; ssh_kill "$u"; db_upd "$SSHDB" 1 "$u" 4 expired; kabar_tenggang ssh "$u" "$exp"
+      fi
+      continue
     fi
     [[ $exp == "$tm" ]] && tg_once "soon:ssh:$u" 82800 "Akun SSH $u kadaluarsa besok ($exp)." "$(tg_aksi_renew ssh "$u")"
     if [[ $st == active && $lim =~ ^[0-9]+$ && $lim -gt 0 ]]; then
@@ -2294,7 +2321,11 @@ cron_job() {
     IFS='|' read -r p u s exp st _ _ <<<"$r"; [[ -z $u ]] && continue
     q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7); q=${q:-0}; used=${used:-0}
     if [[ ! $exp > $t ]]; then
-      xray_del_core "$u" && evt "Akun Xray kadaluarsa & dihapus: $u (exp $exp)"; continue
+      if lewat_tenggang "$u" "$exp"; then xray_del_core "$u" && evt "Akun Xray kadaluarsa & dihapus: $u (exp $exp)"
+      elif [[ $st == active ]] && xray_client_del "$p" "$u"; then   # gagal: dicoba lagi 5 menit kemudian
+        db_upd "$XDB" 2 "$u" 5 expired; kabar_tenggang xray "$u" "$exp"
+      fi
+      continue
     fi
     [[ $st == active ]] || continue
     if (( q > 0 && used >= q )); then
@@ -3672,6 +3703,9 @@ main() {
     install) shift; install_all "$@";;
     upgrade) upgrade_all;;
     cron)    need_root; cron_job;;
+    tenggang) need_root; load_conf
+             if [[ ${2:-} =~ ^([0-9]|[12][0-9]|30)$ ]]; then conf_set TENGGANG "$2"; echo "Masa tenggang: $2 hari"
+             else echo "Masa tenggang sekarang: $TENGGANG hari. Ubah: $0 tenggang 0-30"; fi;;
     watchdog) need_root
              case "${2:-}" in
                "") watchdog_job;;

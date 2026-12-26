@@ -176,6 +176,11 @@ Menu **11) Reset Credential** (Xray: **12**) dipakai saat link atau password aku
 - **Xray:** UUID/password diganti dalam satu langkah; link lama langsung berhenti berfungsi dan link baru ditampilkan.
 - **SSH:** password diganti dan sesi login akun yang sedang berjalan diputus. Akun yang terkunci tetap terkunci.
 
+### Masa tenggang
+
+Akun yang habis dinonaktifkan selama 3 hari sebelum dihapus. Diperpanjang dalam masa itu, password, UUID, dan
+link tetap sama. Ubah dengan `tunnel tenggang 0-30` (0 = langsung dihapus).
+
 ### Akun trial
 
 Menu **7) Trial** membuat akun percobaan hanya dengan memilih durasi (1 jam, 3 jam, atau 1 hari); nama
