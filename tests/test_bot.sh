@@ -5,16 +5,18 @@ source "$(dirname "$0")/helpers.sh"
 setup
 BOT_UNIT=$T/bot.service; SENT=$T/sent; : > "$SENT"
 tg_send() { printf '%s\n' "$1" >> "$SENT"; }
+bot_api() { printf '%s\n' "$*" >> "$SENT"; }
 nama_isp() { echo "PT Contoh"; }; svc_up() { return 0; }; cert_days() { echo 60; }; xray_verify() { :; }
 TG_TOKEN=123:abc; TG_CHAT=555
 
 out=$(bot_cmd "/ssh Budi 30")
-assert_contains "bot: akun SSH dibuat" "$out" "Akun SSH dibuat"
+assert_contains "bot: akun SSH dibuat" "$out" "AKUN SSH"
 assert_contains "bot: ada password"    "$out" "Password"
 assert_true "bot: masuk database" 'db_has "$SSHDB" 1 budi'
 assert_not_contains "bot: tanpa kode warna" "$out" $'\e['
 assert_not_contains "bot: tanpa garis" "$out" "════"
 out=$(bot_cmd "/vmess sari 30 100")
+for x in "CREATE" "Kosongkan" "1.)" "Back"; do assert_not_contains "bot: tanpa sisa layar terminal ($x)" "$out" "$x"; done
 assert_contains "bot: link VMess" "$out" "vmess://"
 assert_eq "bot: protokol & kuota" "$(db_get "$XDB" 2 sari 1)|$(db_get "$XDB" 2 sari 6)" "vmess|107374182400"
 bot_cmd "/vless vina 5" >/dev/null; bot_cmd "/trojan tono 5" >/dev/null
@@ -27,11 +29,15 @@ assert_contains "bot: trial SSH" "$(bot_cmd "/trial ssh")" "trial"
 assert_contains "bot: trial VLESS 3 jam" "$(bot_cmd "/trial vless 3")" "vless://"
 assert_contains "bot: cek" "$(bot_cmd "/cek sari")" "vmess://"
 lama=$(db_get "$SSHDB" 1 budi 2)
-assert_contains "bot: perpanjang" "$(bot_cmd "/perpanjang budi 10")" "RENEW SUCCESS"
+assert_contains "bot: perpanjang" "$(bot_cmd "/perpanjang budi 10")" "Diperpanjang"
 assert_eq "bot: tanggal maju 10 hari" "$(db_get "$SSHDB" 1 budi 2)" "$(date -d "$lama +10 days" +%F)"
 bot_cmd "/vless budi 5" >/dev/null
 assert_contains "bot: nama di dua jenis harus dipilih" "$(bot_cmd "/perpanjang budi 1")" "SSH dan Xray"
-assert_contains "bot: status" "$(bot_cmd /status)" "semua aktif"
+assert_contains "bot: status" "$(bot_cmd /status)" "Semua layanan aktif"
+
+# ---- format HTML ----
+: > "$SENT"; bot_kirim "$(tb "A<b>") & $(ts "x>y")"
+assert_contains "bot: karakter khusus di-escape" "$(<"$SENT")" "text=<b>A&lt;b&gt;</b> &amp; <code>x&gt;y</code>"
 
 # ---- hak akses ----
 n=$(grep -c . "$SSHDB"); : > "$SENT"; now=$(date +%s)
