@@ -281,11 +281,27 @@ bot_bar() {   # bot_bar <persen>  -> ▰▰▰▱▱▱▱▱▱▱ 30%
   echo "$out ${p}%"
 }
 
+bot_disk() { df -P / | awk 'NR==2{sub(/%/,"",$5); print $5}'; }   # persen terpakai
+bot_ram() { awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{if(t) printf "%d", (t-a)*100/t}' /proc/meminfo; }
+bot_cpu() {   # persen CPU terpakai, dari dua cuplikan /proc/stat berjarak setengah detik
+  local a b
+  a=$(awk '/^cpu /{t=0; for(i=2;i<=9;i++) t+=$i; print t, $5+$6}' /proc/stat); sleep 0.5
+  b=$(awk '/^cpu /{t=0; for(i=2;i<=9;i++) t+=$i; print t, $5+$6}' /proc/stat)
+  awk -v a="$a" -v b="$b" 'BEGIN{split(a,x," "); split(b,y," "); t=y[1]-x[1]; if(t>0) printf "%d", (t-(y[2]-x[2]))*100/t; else print 0}'
+}
+bot_spek() {   # "2 vCPU · 2.0 GB RAM · 40 GB disk" lalu nama OS
+  local ram disk os
+  ram=$(awk '/^MemTotal/{printf "%.1f", $2/1048576}' /proc/meminfo)
+  disk=$(df -Pk / | awk 'NR==2{printf "%.0f", $2/1048576}')
+  os=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-}")
+  echo "$(nproc) vCPU · $ram GB RAM · $disk GB disk"
+  [[ -z $os ]] || echo "$os"
+}
+
 bot_status() {
   local sv sc n=0 i=0 baris="" disk ram up
   sc=$(cert_days)
-  disk=$(df -P / | awk 'NR==2{sub(/%/,"",$5); print $5}')
-  ram=$(awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{if(t) printf "%d", (t-a)*100/t}' /proc/meminfo)
+  disk=$(bot_disk); ram=$(bot_ram)
   up=$(uptime -p 2>/dev/null)
   echo "🖥 $(tb "${DOMAIN:-$(hostname)}")"
   [[ -z $up ]] || echo "⏲ Aktif $(lama_aktif "$up")"
@@ -297,8 +313,12 @@ bot_status() {
   done
   if (( n )); then echo "❌ $(tb "$n layanan mati") (⚙️ Server → Restart)"; else echo "✅ Semua layanan aktif"; fi
   echo "──────────"
-  echo "💾 Disk  $(bot_bar "$disk")"
+  echo "⚙️ $(tb "Spesifikasi")"
+  bot_spek
+  echo "──────────"
+  echo "🔲 CPU   $(bot_bar "$(bot_cpu)")"
   echo "🧠 RAM   $(bot_bar "$ram")"
+  echo "💾 Disk  $(bot_bar "$disk")"
   echo "🔒 TLS   ${sc:--} hari lagi"
   echo "──────────"
   echo "👥 Akun SSH: $(grep -c . "$SSHDB") · Xray: $(grep -c . "$XDB")"
@@ -337,7 +357,7 @@ bot_habis() {   # daftar akan habis, tiap akun punya tombol perpanjang
     baris+=("📅 $u · $(bot_nj "$j")=h:$j:$u")
   done < <(bot_habis_data)
   if (( n == 0 )); then bot_tombol "✅ Tidak ada akun yang habis dalam 7 hari." "⬅️ Menu=x"; return; fi
-  (( n <= 10 )) || teks+=$'\n'"… dan $(( n - 10 )) akun lain (lihat 👥 Info)."
+  (( n <= 10 )) || teks+=$'\n'"… dan $(( n - 10 )) akun lain (lihat 📋 Daftar)."
   bot_tombol "⏳ Habis dalam 7 hari: $n akun$teks"$'\n\n'"Tekan akun untuk memperpanjang:" "${baris[@]}" "⬅️ Menu=x"
 }
 
@@ -658,6 +678,10 @@ bot_ringkas() {   # ringkasan di atas menu utama
   echo "──────────"
   echo "🔐 SSH: $(grep -c . "$SSHDB") akun · ${on_s:-0} online"
   echo "🚀 Xray: $(grep -c . "$XDB") akun · ${on_x:-0} online"
+  local disk ram
+  disk=$(bot_disk); ram=$(bot_ram)
+  [[ ! $disk =~ ^[0-9]+$ ]] || (( disk <= 85 )) || echo "⚠️ Disk hampir penuh: ${disk}%"
+  [[ ! $ram =~ ^[0-9]+$ ]] || (( ram <= 85 )) || echo "⚠️ RAM tinggi: ${ram}%"
   echo "──────────"
   if (( habis )); then echo "⚠️ $habis akun habis dalam 7 hari"; else echo "✅ Tidak ada akun habis dalam 7 hari"; fi
   echo "──────────"
@@ -667,7 +691,7 @@ bot_ringkas() {   # ringkasan di atas menu utama
 bot_papan() {   # pasang keyboard menu di bawah layar (pesannya tidak dihapus agar keyboard bertahan)
   local f=$BASE/bot.papan r id lama=""
   [[ -f $f ]] && lama=$(<"$f")
-  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" --data-urlencode "text=⌨️ Menu ada di bawah layar." --data-urlencode 'reply_markup={"keyboard":[[{"text":"🔐 Buat SSH"},{"text":"🚀 Buat Xray"},{"text":"⏱ Trial"}],[{"text":"🔍 Cek akun"},{"text":"📅 Perpanjang"},{"text":"⏳ Akan habis"}],[{"text":"📋 Daftar"},{"text":"🛠 Kelola"},{"text":"💾 Backup"}],[{"text":"📊 Status"},{"text":"⚙️ Server"},{"text":"❓ Bantuan"}]],"resize_keyboard":true,"is_persistent":true}')
+  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" --data-urlencode "text=⌨️ Menu ada di bawah layar." --data-urlencode 'reply_markup={"keyboard":[[{"text":"🔐 Buat SSH"},{"text":"🚀 Buat Xray"},{"text":"⏱ Trial"}],[{"text":"🔍 Cek akun"},{"text":"⏳ Akan habis"},{"text":"📋 Daftar"}],[{"text":"📊 Status"},{"text":"⚙️ Server"},{"text":"❓ Bantuan"}]],"resize_keyboard":true,"is_persistent":true}')
   id=$(bot_id "$r")
   [[ -z $lama ]] || bot_hapus "$lama"
   echo "$id" > "$f"
@@ -703,10 +727,10 @@ bot_kembali() {   # mundur satu langkah, sesuai langkah yang sedang ditunggu
   local c=${a[0]:-}
   case $BOT_TUNGGU in
     jam)   bot_klik m:trial;;
-    pilihjenis) case $c in /kunci|/buka|/hapus|/reset) bot_klik m:kelola;; *) bot_menu;; esac;;
+    pilihjenis) bot_menu;;
     user)  case $c in
              /cek|/perpanjang|/kunci|/buka|/hapus|/reset) bot_tanya_jenis "$c";;
-             /limit|/kuota) bot_klik m:kelola;;
+             /limit|/kuota) bot_tanya_jenis /cek;;
              /vmess|/vless|/trojan) bot_klik m:xray;;
              *) bot_menu;;
            esac;;
@@ -717,7 +741,7 @@ bot_kembali() {   # mundur satu langkah, sesuai langkah yang sedang ditunggu
     limit) BOT_ALUR=$c; BOT_JENIS=ssh; bot_tanya user;;
     ya)    case $c in
              /restart) bot_klik m:restart;;
-             /kunci|/hapus|/reset) BOT_JENIS=${a[2]:-$BOT_JENIS}; BOT_ALUR=$c; bot_tanya user;;
+             /kunci|/hapus|/reset) bot_aksi_menu "${a[1]}" "${a[2]:-$BOT_JENIS}";;
              *) bot_menu;;
            esac;;
     *)     bot_menu;;
@@ -782,7 +806,7 @@ bot_tanya() {   # bot_tanya <user|hari|kuota|limit>
 
 bot_tanya_jenis() {   # bot_tanya_jenis <perintah>
   bot_reset; BOT_ALUR=$1; BOT_TUNGGU=pilihjenis
-  bot_tombol "Pilih jenis akun: SSH atau Xray." "🔐 SSH=k:ssh|🚀 Xray=k:xray" "$BOT_NAV"
+  bot_tombol "Pilih jenis akun. Setelah akun dipilih, tersedia perpanjang, kunci, reset, hapus, dan lainnya." "🔐 SSH=k:ssh|🚀 Xray=k:xray" "$BOT_NAV"
 }
 
 bot_nama() {   # bot_nama <perintah>  -> akun yang cocok untuk perintah itu, tanpa nama ganda

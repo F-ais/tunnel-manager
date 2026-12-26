@@ -14,6 +14,12 @@ bash tunnel.sh upgrade
 
 ## [4.26]
 
+### Keyboard diringkas
+- Bot: keyboard menjadi 3x3. Perpanjang dan Kelola dilakukan lewat Cek akun, Backup lewat Server. Perintah ketik tetap ada.
+
+### Status server
+- Bot: Status menampilkan spesifikasi VPS dan penggunaan CPU; home memberi peringatan bila disk atau RAM di atas 85%.
+
 ### Kejelasan
 - Bot: keterangan di tiap submenu dan konfirmasi, konfirmasi sebelum backup, serta jalan keluar saat akun tidak ditemukan.
 
