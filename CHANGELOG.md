@@ -14,11 +14,14 @@ bash tunnel.sh upgrade
 
 ## [4.26]
 
+### Kejelasan
+- Bot: keterangan di tiap submenu dan konfirmasi, konfirmasi sebelum backup, serta jalan keluar saat akun tidak ditemukan.
+
 ### QR code
 - Bot: tombol QR (TLS dan non-TLS) pada detail akun Xray. `install` dan `upgrade` memasang `qrencode`.
 
-### Susunan menu
-- Bot: menu mengikuti VPS (SSH Account / Xray Account dengan nomor yang sama), termasuk Reset Credential (`/reset`). Susunan ini menggantikan keyboard 4x3 dan "Daftar" di bawah.
+### Reset kredensial
+- Bot: Reset password/UUID lewat menu Kelola, detail akun, atau `/reset`.
 
 ### Ditambah
 - Bot: menu "Akan habis" (`/habis`) dengan tombol perpanjang per akun, dan tombol "Bantuan".
