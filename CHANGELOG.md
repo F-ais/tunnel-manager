@@ -15,7 +15,7 @@ bash tunnel.sh upgrade
 ## [4.16]
 
 ### Ditambah
-- Bot admin Telegram (menu 3 > 5 atau `tunnel bot on`): buat akun, trial, cek, perpanjang, dan status, lewat tombol (`/menu`) atau perintah ketik.
+- Bot admin Telegram (menu 3 > 5 atau `tunnel bot on`): buat akun, trial, cek, perpanjang, dan status, lewat tombol (`/menu`) atau perintah ketik. Pesan bot memakai format khusus Telegram.
 
 ## [4.15]
 
