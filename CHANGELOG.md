@@ -14,6 +14,9 @@ bash tunnel.sh upgrade
 
 ## [4.26]
 
+### Navigasi
+- Bot: tombol "Kembali" mundur satu langkah menggantikan "Menu", dan "Kembali ke akun" setelah tindakan selesai.
+
 ### Keyboard diringkas
 - Bot: keyboard menjadi 3x3. Perpanjang dan Kelola dilakukan lewat Cek akun, Backup lewat Server. Perintah ketik tetap ada.
 
