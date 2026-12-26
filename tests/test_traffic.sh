@@ -6,7 +6,7 @@ echo "● Trafik: collect, harian, per akun, tampilan"
 assert_eq "hb: 1 GiB"       "$(hb 1073741824)" "1.00 GB"
 assert_eq "hb: 0"           "$(hb 0)" "0.00 B"
 assert_eq "gb2b: 1.5 GB"    "$(gb2b 1.5)" 1610612736
-assert_eq "qtxt: tanpa batas" "$(qtxt 0 1073741824)" "1.00 GB / tanpa batas"
+assert_eq "qtxt: tanpa batas" "$(qtxt 0 1073741824)" "1.00 GB / unlimited"
 assert_eq "qtxt: ada kuota" "$(qtxt 2147483648 1073741824)" "1.00 GB / 2.00 GB"
 
 printf "vless|siti|U1|%s|active|0|0\ntrojan|rudi|U2|%s|active|0|0\nvmess|dewi|U3|%s|active|0|0\n" "$FAR" "$FAR" "$FAR" > "$XDB"
@@ -36,7 +36,7 @@ assert_eq "traffic.db dipangkas 14 baris" "$(grep -c . "$TRAFFIC")" 14
 
 # ---- tampilan trafik per akun ----
 out=$(printf 'siti\n' | xray_top 2>&1 | strip | sed 's/^ //')
-assert_contains "top: header kolom" "$out" "HARI-INI"
+assert_contains "top: header kolom" "$out" "TODAY"
 first=$(grep -E "^(siti|rudi|dewi) " <<<"$out" | head -1 | awk '{print $1}')
 last=$(grep -E "^(siti|rudi|dewi) " <<<"$out" | tail -1 | awk '{print $1}')
 assert_eq "top: terurut, terbesar di atas" "$first" siti

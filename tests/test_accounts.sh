@@ -20,7 +20,7 @@ XU=$(grep '|xray|' "$TRIALDB" | cut -d'|' -f1)
 assert_eq "trial Xray: protokol vmess" "$(db_get "$XDB" 2 "$XU" 1)" vmess
 assert_eq "trial Xray: kuota 1 GB" "$(db_get "$XDB" 2 "$XU" 6)" 1073741824
 assert_eq "trial Xray: masuk config" "$(xclients vmess-ws)" "$XU"
-assert_contains "daftar akun menandai trial dengan *" "$(xray_list | strip)" "active*"
+assert_contains "daftar akun menandai trial" "$(xray_list | strip)" "● trial"
 
 for k in 0 ""; do
   n=$(grep -c . "$XDB"); echo "$k" | xray_add >/dev/null 2>&1; rc=$?
