@@ -64,7 +64,7 @@ assert_eq "bot: offset maju" "$(<"$BASE/bot.offset")" 11
 : > "$SENT"; BOT_WAKTU=0; TG_CHAT=555
 bot_api() { printf '%s\n' "$*" >> "$SENT"; }
 bot_proses 555 555 "$(date +%s)" "/menu"
-assert_contains "tombol: menu tampil" "$(<"$SENT")" '"text":"🔐 Buat SSH"'
+assert_contains "tombol: menu tampil" "$(<"$SENT")" '"text":"1. SSH Account"'
 ketik() { bot_proses 555 555 "$(date +%s)" "$1"; }
 bot_klik m:ssh; ketik "Tombol1"; bot_klik d:30
 assert_true "tombol: buat SSH" 'db_has "$SSHDB" 1 tombol1'
