@@ -74,11 +74,11 @@ bot_klik m:xray; bot_klik p:trojan; ketik tombol2; ketik 15; bot_klik q:50
 assert_eq "tombol: buat Trojan" "$(db_get "$XDB" 2 tombol2 1)|$(db_get "$XDB" 2 tombol2 6)" "trojan|53687091200"
 n=$(grep -c . "$XDB"); bot_klik m:trial; bot_klik t:vmess; bot_klik j:1
 assert_eq "tombol: trial VMess" "$(grep -c . "$XDB")" "$((n + 1))"
-lama=$(db_get "$SSHDB" 1 tombol1 2); bot_klik m:renew; ketik tombol1; bot_klik d:7
+lama=$(db_get "$SSHDB" 1 tombol1 2); bot_klik m:renew; bot_klik k:ssh; ketik tombol1; bot_klik d:7
 assert_eq "tombol: perpanjang" "$(db_get "$SSHDB" 1 tombol1 2)" "$(date -d "$lama +7 days" +%F)"
 ketik /menu; bot_klik m:xray; bot_klik p:vless; ketik tombol1; ketik 5; ketik 0
 lama=$(db_get "$SSHDB" 1 tombol1 2); xlama=$(db_get "$XDB" 2 tombol1 4)
-bot_klik m:renew; ketik tombol1; bot_klik r:xray; bot_klik d:7
+bot_klik m:renew; bot_klik k:xray; ketik tombol1; bot_klik d:7
 assert_eq "tombol: pilih Xray saja" "$(db_get "$SSHDB" 1 tombol1 2)|$(db_get "$XDB" 2 tombol1 4)" "$lama|$(date -d "$xlama +7 days" +%F)"
 n=$(grep -c . "$SSHDB"); bot_klik m:ssh; bot_klik x; ketik batalkan; bot_klik d:30
 assert_eq "tombol: batal" "$(grep -c . "$SSHDB")" "$n"
@@ -116,7 +116,7 @@ ketik "/hapus kelola"; bot_klik "$lama_ya"
 assert_true "hapus: Ya lama tidak mengonfirmasi yang baru" 'db_has "$SSHDB" 1 kelola'
 ketik "/hapus kelola"; bot_klik "y:$BOT_KODE"
 assert_true "hapus: terhapus setelah Ya" '! db_has "$SSHDB" 1 kelola'
-bot_klik a:hapus; ketik kuotaku; bot_klik "y:$BOT_KODE"
+bot_klik a:hapus; bot_klik k:xray; ketik kuotaku; bot_klik "y:$BOT_KODE"
 assert_true "tombol: hapus Xray" '! db_has "$XDB" 2 kuotaku'
 : > "$CALLS"; bot_klik m:restart; bot_klik s:nginx
 assert_not_contains "restart: menunggu konfirmasi" "$(<"$CALLS")" "restart nginx"
@@ -144,7 +144,7 @@ assert_contains "rapi: pertanyaan & ketikan lama dihapus" " $(dihapus)" " $p1 90
 : > "$SENT"; bot_klik d:30
 assert_contains "rapi: pertanyaan terakhir dihapus" " $(dihapus)" " $p2 "
 assert_eq "rapi: kartu akun disimpan" "${#BOT_SEMENTARA[@]}" 0
-: > "$SENT"; bot_klik c:akun; s1=${BOT_SEMENTARA[0]}
+: > "$SENT"; bot_klik c:akun:ssh; s1=${BOT_SEMENTARA[0]}
 assert_true "rapi: daftar bersifat sementara" '[[ -n $s1 ]]'
 : > "$SENT"; bot_klik m:info
 assert_contains "rapi: daftar dihapus pada tindakan berikutnya" " $(dihapus)" " $s1 "
@@ -156,7 +156,7 @@ assert_contains "rapi: ketikan perintah dihapus" " $(dihapus)" " 901 "
 : > "$SSHDB"; : > "$XDB"; : > "$SYSUSERS"
 for i in 01 02 03 04 05 06 07 08 09 10; do bot_cmd "/ssh pilih$i 30" >/dev/null; done
 BOT_SAMPAH=(); BOT_SEMENTARA=(); BOT_MSG=""; BOT_WAKTU=0
-: > "$SENT"; bot_klik m:cek
+: > "$SENT"; bot_klik m:cek; bot_klik k:ssh
 assert_contains "pilih: tombol akun" "$(<"$SENT")" '"callback_data":"u:pilih01"'
 assert_not_contains "pilih: maksimal 8 per halaman" "$(<"$SENT")" '"u:pilih09"'
 : > "$SENT"; bot_klik g:1; assert_contains "pilih: halaman 2" "$(<"$SENT")" '"u:pilih09"'
@@ -164,7 +164,7 @@ assert_not_contains "pilih: maksimal 8 per halaman" "$(<"$SENT")" '"u:pilih09"'
 bot_cmd "/kunci pilih02" >/dev/null
 assert_eq "pilih: buka hanya yang terkunci" "$(bot_nama /buka)" pilih02
 assert_not_contains "pilih: kunci hanya yang aktif" "$(bot_nama /kunci)" pilih02
-bot_klik m:renew; bot_klik u:pilih03; lama=$(db_get "$SSHDB" 1 pilih03 2); bot_klik d:7
+bot_klik m:renew; bot_klik k:ssh; bot_klik u:pilih03; lama=$(db_get "$SSHDB" 1 pilih03 2); bot_klik d:7
 assert_eq "pilih: perpanjang lewat tombol" "$(db_get "$SSHDB" 1 pilih03 2)" "$(date -d "$lama +7 days" +%F)"
 
 # ---- tombol di notifikasi ----
@@ -179,6 +179,42 @@ assert_eq "notif: diperpanjang 30 hari" "$(db_get "$SSHDB" 1 pilih04 2)" "$(date
 lama=$(db_get "$SSHDB" 1 pilih05 2); bot_klik h:ssh:pilih05; bot_klik d:60
 assert_eq "notif: hari lain" "$(db_get "$SSHDB" 1 pilih05 2)" "$(date -d "$lama +60 days" +%F)"
 : > "$SENT"; bot_klik w:ssh:hilang; assert_contains "notif: akun sudah dihapus" "$(<"$SENT")" "sudah tidak ada"
+
+# ---- SSH & Xray terpisah ----
+bot_cmd "/vmess hanyax 30" >/dev/null; bot_cmd "/vmess pilih01 30" >/dev/null; BOT_MSG=""
+: > "$SENT"; bot_klik c:akun:ssh
+assert_not_contains "pisah: daftar SSH tanpa Xray" "$(<"$SENT")" "Akun Xray"
+: > "$SENT"; bot_klik c:akun:xray
+assert_not_contains "pisah: daftar Xray tanpa SSH" "$(<"$SENT")" "Akun SSH"
+: > "$SENT"; bot_klik m:cek; bot_klik k:xray
+assert_contains "pisah: tombol akun Xray" "$(<"$SENT")" '"u:hanyax"'
+assert_not_contains "pisah: tanpa akun SSH" "$(<"$SENT")" '"u:pilih05"'
+: > "$SENT"; bot_klik u:pilih01
+assert_not_contains "pisah: cek Xray tanpa kartu SSH" "$(<"$SENT")" "AKUN SSH"
+: > "$SENT"; ketik "/cek pilih01"
+assert_eq "pisah: cek ketik jadi dua pesan" "$(grep -c parse_mode=HTML "$SENT")" 2
+
+# ---- urutan, ringkasan, Kembali, aksi ----
+: > "$SSHDB"; : > "$XDB"; : > "$SYSUSERS"; BOT_MSG=""; BOT_WAKTU=0
+bot_cmd "/ssh lama 60" >/dev/null; bot_cmd "/ssh segera 2" >/dev/null
+out=$(bot_cmd "/akun ssh")
+assert_true "urut: yang cepat habis di atas" '[[ $out == *segera*lama* ]]'
+assert_contains "urut: tanda hampir habis" "$out" "⚠️"
+r=$(bot_ringkas); assert_contains "ringkasan: jumlah akun" "$r" "SSH: 2 akun"
+assert_contains "ringkasan: hampir habis" "$r" "Habis ≤3 hari: 1"
+bot_klik m:cek; bot_klik k:ssh; bot_klik b; assert_eq "kembali: ke pilih jenis" "$BOT_TUNGGU" pilihjenis
+bot_klik k:ssh; bot_klik u:lama; assert_contains "aksi: tombol di detail" "$(<"$SENT")" '"e:renew:ssh:lama"'
+bot_klik e:renew:ssh:lama; assert_eq "aksi: minta hari" "$BOT_TUNGGU" hari
+bot_klik b; assert_eq "kembali: ke pilih akun" "$BOT_TUNGGU|$BOT_ALUR|$BOT_JENIS" "user|/perpanjang|ssh"
+bot_klik m:ssh; ketik baru1; bot_klik b; assert_eq "kembali: dari hari ke username" "$BOT_TUNGGU|$BOT_ALUR" "user|/ssh"
+bot_klik x; ketik "/vmess sementara 5"; bot_klik m:xray; bot_klik p:vmess; ketik baru2; ketik 5; bot_klik b
+assert_eq "kembali: dari kuota ke hari" "$BOT_TUNGGU|$BOT_ALUR" "hari|/vmess baru2"
+bot_klik x; bot_klik e:kunci:ssh:lama; bot_klik "y:$BOT_KODE"; assert_eq "aksi: kunci" "$(db_get "$SSHDB" 1 lama 4)" locked
+bot_klik e:buka:ssh:lama; assert_eq "aksi: buka" "$(db_get "$SSHDB" 1 lama 4)" active
+bot_klik e:limit:ssh:lama; bot_klik n:3; assert_eq "aksi: limit" "$(db_get "$SSHDB" 1 lama 3)" 3
+bot_klik e:hapus:ssh:lama; assert_true "aksi: hapus menunggu Ya" 'db_has "$SSHDB" 1 lama'
+bot_klik "y:$BOT_KODE"; assert_true "aksi: terhapus" '! db_has "$SSHDB" 1 lama'
+: > "$SENT"; bot_klik e:renew:ssh:lama; assert_contains "aksi: akun hilang" "$(<"$SENT")" "sudah tidak ada"
 
 # ---- aktif / mati ----
 TG_CHAT=-100123
