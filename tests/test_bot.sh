@@ -64,7 +64,7 @@ assert_eq "bot: offset maju" "$(<"$BASE/bot.offset")" 11
 : > "$SENT"; BOT_WAKTU=0; TG_CHAT=555
 bot_api() { printf '%s\n' "$*" >> "$SENT"; }
 bot_proses 555 555 "$(date +%s)" "/menu"
-assert_contains "tombol: menu tampil" "$(<"$SENT")" '"text":"1. SSH Account"'
+assert_contains "tombol: menu tampil" "$(<"$SENT")" '"text":"🔐 Buat SSH"'
 ketik() { bot_proses 555 555 "$(date +%s)" "$1"; }
 bot_klik m:ssh; ketik "Tombol1"; bot_klik d:30
 assert_true "tombol: buat SSH" 'db_has "$SSHDB" 1 tombol1'
@@ -218,8 +218,8 @@ bot_klik "y:$BOT_KODE"; assert_true "aksi: terhapus" '! db_has "$SSHDB" 1 lama'
 
 # ---- keyboard bawah & garis pelebar ----
 BOT_MSG=""; BOT_WAKTU=0; : > "$SENT"; ketik "/menu"
-assert_contains "papan: keyboard dipasang" "$(<"$SENT")" '"is_persistent":true'
-assert_contains "papan: garis pelebar" "$(<"$SENT")" "━━━━"
+assert_contains "papan: keyboard dipasang" "$(<"$SENT")" '"is_persistent":false'
+assert_not_contains "papan: menu tanpa garis" "$(<"$SENT")" "━━━━"
 for x in "🔐 Buat SSH|user" "🚀 Buat Xray|proto" "⏱ Trial|tipe" "🔍 Cek akun|pilihjenis" "📅 Perpanjang|pilihjenis"; do
   ketik "${x%|*}"; assert_eq "papan: ${x%|*}" "$BOT_TUNGGU" "${x#*|}"
 done

@@ -3,6 +3,7 @@
 # Di-source oleh setiap test_*.sh (jangan dijalankan langsung).
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
+export TENGGANG_BAWAAN=0   # uji lama menguji hapus langsung saat habis
 source "$ROOT/tunnel.sh"
 for c in jq openssl tar awk; do
   command -v "$c" >/dev/null || { echo "Butuh '$c' untuk menjalankan uji."; exit 2; }
