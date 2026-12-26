@@ -14,6 +14,10 @@ bash tunnel.sh upgrade
 
 ## [4.28]
 
+### Menu Traffic (VPS)
+- Tampilan bernomor seperti daftar Xray, baris tidak patah, username utuh, sisa kuota tampil.
+- Riwayat bisa dipilih dengan nomor.
+
 ### Ditambah
 - Masa tenggang (bawaan 3 hari): akun SSH/Xray yang habis dinonaktifkan dulu, baru dihapus. Atur dengan `tunnel tenggang 0-30`. Akun trial tetap langsung dihapus.
 - Daftar "Akan habis" berhalaman, 10 akun per halaman.

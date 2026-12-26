@@ -866,7 +866,7 @@ bot_tanya_jenis() {   # bot_tanya_jenis <perintah>
 
 bot_nama() {   # bot_nama <perintah>  -> akun yang cocok untuk perintah itu, tanpa nama ganda
   local f='1'
-  case $1 in /kunci) f='$0=="active"';; /buka) f='$0!="active"';; esac
+  case $1 in /kunci) f='$0=="active"';; /buka) f='$0!="active" && $0!="expired"';; esac
   { [[ $1 == /kuota || $BOT_JENIS == xray ]] || awk -F'|' '$1!=""{print $1 "|" $4}' "$SSHDB"
     [[ $1 == /limit || $BOT_JENIS == ssh ]] || awk -F'|' '$2!=""{print $2 "|" $5}' "$XDB"
   } | awk -F'|' "{n=\$1; \$0=\$2} $f && !d[n]++{print n}" | sort
@@ -1822,7 +1822,7 @@ _xray_list() {
       active) kata=active; warna=$G; is_trial "$u" && { kata=trial; warna=$Y; };;
       locked) kata=locked; warna=$R;;
       quota)  kata="over quota"; warna=$Y;;
-      expired) kata=habis; warna=$R;;
+      expired) kata=expired; warna=$R;;
       *)      kata=$st; warna=$Y;;
     esac
     printf " %s%2d.%s %s%-*s%s%-8s%*s%s● %s%s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$p")" \
@@ -2162,7 +2162,7 @@ xray_top() {
   [[ -s $XDB ]] || { warn "Belum ada akun Xray."; return; }
   kunci; xray_collect; buka
   local -A W=()
-  local cut7 t u b p s exp st q used td wk rows="" sum7=0 sumd=0 max=0 i d v pct
+  local cut7 t u b p s exp st q used td wk dua isi rows="" sum7=0 sumd=0 max=0 i d v pct
   cut7=$(date -d "-6 days" +%F); t=$(today)
   while read -r u b; do W[$u]=$b; done < <(awk -F'[:|]' -v c="$cut7" '$1>=c{w[$2]+=$3} END{for(k in w) print k, w[k]}' "$USAGE" 2>/dev/null)
   while IFS='|' read -r p u s exp st q used; do
@@ -2171,17 +2171,41 @@ xray_top() {
     sum7=$(( sum7 + wk )); sumd=$(( sumd + td ))
     rows+="$wk $td ${used:-0} $u"$'\n'
   done < "$XDB"
-  {
-  printf " ${C}${B}%-12s %9s %9s %9s${N}\n" USERNAME TODAY 7-DAYS TOTAL
+  local no=0 kanan=59 lebar jml proto kiri kn
+  local -a nama=()
+  (( $(ui_w) >= 58 )) || kanan=43
+  lebar=$(( kanan - 5 )); kn=$(( kanan - 13 ))   # isi mengisi penuh: tepi kiri dan kanan sama
+  jml=$(printf '%s' "$rows" | grep -c .)
   while read -r wk td used u; do
-    [[ -z $u ]] && continue
-    printf " %-12s %9s %9s %9s\n" "${u:0:12}" "$(hb "$td")" "$(hb "$wk")" "$(hb "$used")"
+    [[ -n $u ]] && nama+=("$u")
   done < <(printf '%s' "$rows" | sort -rn | head -15)
-  echo " All  Today: $(hb "$sumd")  |  7 Days: $(hb "$sum7")"
-  echo " (TOTAL = pemakaian sejak kuota terakhir di-reset)"
-  } | bingkai "ACCOUNT TRAFFIC"
-  read -rp "Username untuk riwayat 7 hari (Enter = lewati): " u
+  {
+  printf " %s%-*s%8s%s\n" "$C$B" $(( kanan - 8 )) USERNAME PROTOCOL "$N"
+  sekat
+  for u in "${nama[@]}"; do
+    no=$(( no + 1 ))
+    proto=$(db_get "$XDB" 2 "$u" 1); q=$(db_get "$XDB" 2 "$u" 6); used=$(db_get "$XDB" 2 "$u" 7)
+    td=$(db_get "$USAGE" 1 "$t:$u" 2 2>/dev/null)
+    printf " %s%2d.%s %s%-*s%s%8s\n" "$C$B" "$no" "$N" "$C$B" "$kn" "$u" "$N" "$(nama_proto "$proto")"
+    if (( ${q:-0} > 0 )); then dua="quota $(hb "$q")"; else dua="quota unlimited"; fi
+    if (( ${used:-0} == 0 && ${td:-0} == 0 && ${W[$u]:-0} == 0 )); then   # belum dipakai: cukup satu baris
+      kiri="belum ada pemakaian"
+    else
+      kiri="today $(hb "${td:-0}")"; isi="7 days $(hb "${W[$u]:-0}")"
+      printf "     %s%*s\n" "$kiri" $(( lebar - ${#kiri} )) "$isi"
+      kiri="total $(hb "${used:-0}")"
+    fi
+    printf "     %s%*s\n" "$kiri" $(( lebar - ${#kiri} )) "$dua"
+  done
+  sekat
+  kiri="All today: $(hb "$sumd")"
+  printf " %s%*s\n" "$kiri" $(( kanan - ${#kiri} )) "7 days: $(hb "$sum7")"
+  (( jml <= no )) || echo " Tampil $no dari $jml akun (terbesar 7 hari)"
+  echo " total = sejak kuota terakhir di-reset"
+  } | bingkai "XRAY TRAFFIC"
+  read -rp "Nomor/username untuk riwayat 7 hari (Enter = lewati): " u
   [[ -n $u ]] || return 0
+  if [[ $u =~ ^[0-9]{1,2}$ ]] && (( 10#$u >= 1 && 10#$u <= no )); then u=${nama[10#$u - 1]}; fi
   db_has "$XDB" 2 "$u" || { err "Akun tidak ditemukan."; return; }
   for i in 6 5 4 3 2 1 0; do
     d=$(date -d "-$i days" +%F); v=$(db_get "$USAGE" 1 "$d:$u" 2 2>/dev/null); v=${v:-0}
