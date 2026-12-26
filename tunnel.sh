@@ -167,6 +167,7 @@ Pakai tombol di bawah layar (/menu), atau ketik perintah.
 /kunci user [ssh|xray]
 /buka user [ssh|xray]
 /hapus user [ssh|xray]
+/reset user [ssh|xray]  (password/UUID baru)
 /limit user jumlah  (batas login SSH)
 /kuota user GB  (kuota Xray)
 
@@ -181,7 +182,7 @@ Pakai tombol di bawah layar (/menu), atau ketik perintah.
 /restart layanan|semua
 /backup  (kirim backup terenkripsi)
 
-/kunci, /hapus, dan /restart selalu minta konfirmasi.
+/kunci, /hapus, /reset, dan /restart selalu minta konfirmasi.
 Contoh: /ssh budi 30
 H
 }
@@ -469,7 +470,7 @@ bot_cmd() {   # bot_cmd "<teks pesan>"  -> teks balasan
     /ssh|/vmess|/vless|/trojan|/perpanjang)
       [[ $u =~ $re_u ]] || { echo "Username 3-16 karakter, diawali huruf. Contoh: $c budi 30"; return; }
       [[ $h =~ $re_h ]] && (( h <= 3650 )) || { echo "Jumlah hari 1-3650. Contoh: $c budi 30"; return; };;
-    /kunci|/buka|/hapus|/limit|/kuota)
+    /kunci|/buka|/hapus|/reset|/limit|/kuota)
       [[ $u =~ $re_u ]] || { echo "Contoh: $c budi"; return; };;
     /cek) [[ $u =~ $re_u ]] || { echo "Contoh: /cek budi"; return; };;
     /trial) ;;
@@ -491,13 +492,14 @@ bot_cmd() {   # bot_cmd "<teks pesan>"  -> teks balasan
           ( bot_env; xray_trial <<<"$n"$'\n'"$j" ) 2>&1 | bot_rapikan;;
         *) echo "Contoh: /trial ssh  atau  /trial vmess 3";;
       esac;;
-    /kunci|/buka|/hapus)
+    /kunci|/buka|/hapus|/reset)
       local JENIS
       bot_jenis "$u" "$h" || return
       case $c in
         /kunci) bot_aksi "$u" "${JENIS}_lock";;
         /buka)  bot_aksi "$u" "${JENIS}_unlock";;
         /hapus) bot_aksi "$u" "${JENIS}_del" y;;
+        /reset) bot_aksi "$u" "${JENIS}_reset" y "";;
       esac;;
     /limit)
       [[ $h =~ ^[0-9]{1,2}$ ]] || { echo "Contoh: /limit budi 2  (0 = tanpa batas)"; return; }
@@ -568,7 +570,7 @@ bot_buang_sementara() { bot_hapus "${BOT_SEMENTARA[@]}"; BOT_SEMENTARA=(); }
 
 bot_penting() {   # bot_penting "<perintah>" "<hasil>"  -> hasil yang tetap tersimpan di chat
   case ${1%% *} in
-    /ssh|/vmess|/vless|/trojan|/trial|/cek|/perpanjang|/kunci|/buka|/hapus|/limit|/kuota|/restart|/backup)
+    /ssh|/vmess|/vless|/trojan|/trial|/cek|/perpanjang|/kunci|/buka|/hapus|/reset|/limit|/kuota|/restart|/backup)
       [[ $2 == *"✅"* || $2 == *"AKUN "* ]];;
     *) return 1;;
   esac
@@ -586,6 +588,7 @@ bot_minta() {   # bot_minta "<perintah>"  -> jalankan hanya setelah tombol Ya
     /perpanjang) local lama; lama=$(bot_exp "$y" "$u")
       tanya="📅 Perpanjang akun $u ($(bot_nj "$y")) $x hari?"
       [[ -z $lama ]] || tanya+=$'\n'"$(bot_tgl "$lama") → $(bot_tgl "$(new_exp "$lama" "$x")")";;
+    /reset)   tanya="🔑 Reset kredensial $u${x:+ ($(bot_nj "$x"))}? Password/link lama langsung tidak berlaku.";;
     /restart) tanya="Restart $u? Koneksi user bisa terputus sebentar.";;
   esac
   bot_tombol "$tanya" "✅ Ya=y:$BOT_KODE|$BOT_NAV"
@@ -597,7 +600,7 @@ bot_ketik() {   # perintah yang diketik; yang berisiko dikonfirmasi dulu
   local c=${a[0]%%@*} u=${a[1]:-} x=${a[2]:-} JENIS out
   case $c in
     /habis) bot_habis; return;;
-    /hapus|/kunci)
+    /hapus|/kunci|/reset)
       if [[ $u =~ ^[a-z][a-z0-9_-]{2,15}$ ]]; then
         out=$(bot_jenis "$u" "$x") || { bot_jalankan "$1"; return; }
         bot_minta "$c $u${x:+ $x}"; return
@@ -611,7 +614,7 @@ bot_ketik() {   # perintah yang diketik; yang berisiko dikonfirmasi dulu
 bot_daftar_perintah() {   # daftar di tombol "/" Telegram
   local j
   j=$(printf '%s\n' menu:"Menu tombol" akun:"Daftar akun" online:"User sedang login" trafik:"Trafik Xray" status:"Status server" \
-        habis:"Akun akan habis" cek:"Info akun" perpanjang:"Perpanjang akun" kunci:"Kunci akun" buka:"Buka kunci" hapus:"Hapus akun" \
+        habis:"Akun akan habis" cek:"Info akun" perpanjang:"Perpanjang akun" kunci:"Kunci akun" buka:"Buka kunci" hapus:"Hapus akun" reset:"Reset password/UUID" \
         limit:"Batas login SSH" kuota:"Kuota Xray" restart:"Restart layanan" backup:"Kirim backup" help:"Bantuan" \
       | jq -Rsc 'split("\n") | map(select(length>0) | split(":") | {command: .[0], description: .[1]})')
   bot_api setMyCommands 10 -o /dev/null --data-urlencode "commands=$j" || true
@@ -662,7 +665,7 @@ bot_ringkas() {   # ringkasan di atas menu utama
 bot_papan() {   # pasang keyboard menu di bawah layar (pesannya tidak dihapus agar keyboard bertahan)
   local f=$BASE/bot.papan r id lama=""
   [[ -f $f ]] && lama=$(<"$f")
-  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" --data-urlencode "text=⌨️ Menu ada di bawah layar." --data-urlencode 'reply_markup={"keyboard":[[{"text":"🔐 Buat SSH"},{"text":"🚀 Buat Xray"},{"text":"⏱ Trial"}],[{"text":"🔍 Cek akun"},{"text":"📅 Perpanjang"},{"text":"⏳ Akan habis"}],[{"text":"📋 Daftar"},{"text":"🛠 Kelola"},{"text":"💾 Backup"}],[{"text":"📊 Status"},{"text":"⚙️ Server"},{"text":"❓ Bantuan"}]],"resize_keyboard":true,"is_persistent":true}')
+  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" --data-urlencode "text=⌨️ Menu ada di bawah layar." --data-urlencode 'reply_markup={"keyboard":[[{"text":"1. SSH Account"},{"text":"4. Backup"}],[{"text":"2. Xray Account"},{"text":"❓ Bantuan"}],[{"text":"3. Akan habis"},{"text":"6. Settings"}]],"resize_keyboard":true,"is_persistent":true}')
   id=$(bot_id "$r")
   [[ -z $lama ]] || bot_hapus "$lama"
   echo "$id" > "$f"
@@ -670,6 +673,11 @@ bot_papan() {   # pasang keyboard menu di bawah layar (pesannya tidak dihapus ag
 
 bot_tekan() {   # bot_tekan <teks>  -> teks tombol keyboard jadi data menu; gagal bila bukan tombol
   case $1 in
+    "1. SSH Account")  echo v:ssh;;
+    "2. Xray Account") echo v:xray;;
+    "3. Akan habis")   echo m:habis;;
+    "4. Backup")       echo c:backup;;
+    "6. Settings")     echo m:settings;;
     "🔐 Buat SSH")   echo m:ssh;;
     "🚀 Buat Xray")  echo m:xray;;
     "⏱ Trial")       echo m:trial;;
@@ -686,8 +694,47 @@ bot_tekan() {   # bot_tekan <teks>  -> teks tombol keyboard jadi data menu; gaga
   esac
 }
 
+BOT_ASAL=""   # ssh|xray bila sedang berada di submenu akun
+bot_submenu() {   # bot_submenu <ssh|xray> [teks]  -> nomor & nama sama dengan menu di VPS
+  local j=$1 judul="🔐 SSH ACCOUNT" baris
+  bot_reset; BOT_ASAL=$j
+  baris=("1. Create Account=o:$j:add|5. Delete Account=o:$j:del" "2. List Account=o:$j:list|6. Info Account=o:$j:view"
+         "3. Online Users=o:$j:check|7. Trial Account=o:$j:trial")
+  if [[ $j == ssh ]]; then
+    baris+=("4. Renew Account=o:$j:renew" "8. Lock Account=o:$j:lock|10. Login Limit=o:$j:extra"
+            "9. Unlock Account=o:$j:unlock|11. Reset Credential=o:$j:reset")
+  else
+    judul="🚀 XRAY ACCOUNT"
+    baris+=("4. Renew Account=o:$j:renew|8. Traffic=o:$j:top" "9. Lock Account=o:$j:lock|11. Set Quota=o:$j:extra"
+            "10. Unlock Account=o:$j:unlock|12. Reset Credential=o:$j:reset")
+  fi
+  bot_tombol "$judul${2:+$'\n'$2}" "${baris[@]}" "0. Kembali=x"
+}
+
+bot_pilihan() {   # bot_pilihan <ssh|xray> <aksi submenu>
+  local j=$1
+  bot_reset; BOT_ASAL=$j; BOT_JENIS=$j
+  case $2 in
+    add)   if [[ $j == ssh ]]; then BOT_ALUR=/ssh; bot_tanya user
+           else BOT_TUNGGU=proto; bot_tombol "Pilih protokol:" "VMess=p:vmess|VLESS=p:vless|Trojan=p:trojan" "$BOT_NAV"; fi;;
+    list)  bot_jalankan "/akun $j";;
+    check) bot_jalankan "/online $j";;
+    top)   bot_jalankan /trafik;;
+    trial) if [[ $j == ssh ]]; then BOT_ALUR="/trial ssh"; BOT_TUNGGU=jam; bot_tombol "Berapa lama?" "1 jam=j:1|3 jam=j:3|24 jam=j:24" "$BOT_NAV"
+           else BOT_TUNGGU=tipe; bot_tombol "Trial protokol apa?" "VMess=t:vmess|VLESS=t:vless|Trojan=t:trojan" "$BOT_NAV"; fi;;
+    renew) BOT_ALUR=/perpanjang; bot_tanya user;;
+    del)   BOT_ALUR=/hapus; bot_tanya user;;
+    view)  BOT_ALUR=/cek; bot_tanya user;;
+    lock)  BOT_ALUR=/kunci; bot_tanya user;;
+    unlock) BOT_ALUR=/buka; bot_tanya user;;
+    reset) BOT_ALUR=/reset; bot_tanya user;;
+    extra) if [[ $j == ssh ]]; then BOT_ALUR=/limit; else BOT_ALUR=/kuota; fi; bot_tanya user;;
+    *)     bot_submenu "$j";;
+  esac
+}
+
 bot_menu() {   # ringkasan server; tombolnya ada di keyboard bawah
-  bot_reset
+  bot_reset; BOT_ASAL=""
   [[ -f $BASE/bot.papan ]] || bot_papan
   bot_tombol "$(bot_ringkas)"$'\n\n'"${1:-Pilih menu di bawah 👇}"
 }
@@ -696,6 +743,12 @@ bot_kembali() {   # mundur satu langkah, sesuai langkah yang sedang ditunggu
   local -a a
   read -ra a <<<"$BOT_ALUR"
   local c=${a[0]:-}
+  if [[ -n $BOT_ASAL ]]; then   # dari submenu: pertanyaan pertama kembali ke submenu
+    case $BOT_TUNGGU in
+      user) case $c in /vmess|/vless|/trojan) bot_pilihan xray add;; *) bot_submenu "$BOT_ASAL";; esac; return;;
+      proto|tipe|jam) bot_submenu "$BOT_ASAL"; return;;
+    esac
+  fi
   case $BOT_TUNGGU in
     jam)   bot_klik m:trial;;
     pilihjenis) case $c in /kunci|/buka|/hapus) bot_klik m:kelola;; *) bot_menu;; esac;;
@@ -712,7 +765,7 @@ bot_kembali() {   # mundur satu langkah, sesuai langkah yang sedang ditunggu
     limit) BOT_ALUR=$c; BOT_JENIS=ssh; bot_tanya user;;
     ya)    case $c in
              /restart) bot_klik m:restart;;
-             /kunci|/hapus) BOT_JENIS=${a[2]:-$BOT_JENIS}; BOT_ALUR=$c; bot_tanya user;;
+             /kunci|/hapus|/reset) BOT_JENIS=${a[2]:-$BOT_JENIS}; BOT_ALUR=$c; bot_tanya user;;
              *) bot_menu;;
            esac;;
     *)     bot_menu;;
@@ -725,7 +778,24 @@ bot_aksi_menu() {   # bot_aksi_menu <user> <ssh|xray>  -> tombol aksi di bawah d
   else st=$(db_get "$XDB" 2 "$u" 5); extra="📊 Kuota=e:kuota:xray:$u"; fi
   if [[ $st == active ]]; then kunci="🔒 Kunci=e:kunci:$j:$u"; else kunci="🔓 Buka=e:buka:$j:$u"; fi
   bot_reset
-  bot_tombol "Aksi untuk $u ($(bot_nj "$j")):" "📅 Perpanjang=e:renew:$j:$u|$kunci" "$extra|🗑 Hapus=e:hapus:$j:$u" "⬅️ Menu=x"
+  local qr=()
+  [[ $j != xray ]] || qr=("📷 QR TLS=e:qrtls:xray:$u|📷 QR non-TLS=e:qrntls:xray:$u")
+  bot_tombol "Aksi untuk $u ($(bot_nj "$j")):" "📅 Perpanjang=e:renew:$j:$u|$kunci" "$extra|🗑 Hapus=e:hapus:$j:$u" ${qr[@]+"${qr[@]}"} "🔑 Reset=e:reset:$j:$u|⬅️ Menu=x"
+}
+
+bot_qr() {   # bot_qr <user> [80]  -> kirim QR link Xray sebagai foto; berkas sementara langsung dihapus
+  local u=$1 port=${2:-} p s f link ket="TLS 443" r
+  command -v qrencode >/dev/null || { bot_kirim "❌ qrencode belum terpasang. Jalankan di VPS: apt-get install -y qrencode"; return 1; }
+  p=$(db_get "$XDB" 2 "$u" 1); s=$(db_get "$XDB" 2 "$u" 3)
+  link=$(xray_link "$p" "$u" "$s" $port)
+  [[ -z $port ]] || ket="non-TLS 80"
+  [[ $(db_get "$XDB" 2 "$u" 5) == active ]] || ket+=" · akun terkunci"
+  f=$(mktemp) || return 1
+  if printf '%s' "$link" | qrencode -t PNG -s 8 -m 4 -o "$f"; then   # lewat stdin: link tidak tampil di daftar proses
+    r=$(bot_api sendPhoto 30 -F "chat_id=$TG_CHAT" -F "photo=@$f;filename=qr.png;type=image/png" -F "caption=$(nama_proto "$p") $u · $ket")
+    jq -e .ok >/dev/null 2>&1 <<<"$r" || bot_kirim "❌ QR gagal dikirim. Coba lagi."
+  else bot_kirim "❌ QR gagal dibuat."; fi
+  rm -f "$f"
 }
 
 bot_judul() {   # bot_judul <user|hari|kuota|limit>  -> baris judul di atas pertanyaan
@@ -749,7 +819,7 @@ bot_tanya() {   # bot_tanya <user|hari|kuota|limit>
   local h; h=$(bot_judul "$1"); [[ -z $h ]] || h+=$'\n\n'
   case $1 in
     user)  case ${BOT_ALUR%% *} in
-             /cek|/perpanjang|/kunci|/buka|/hapus|/limit|/kuota) bot_pilih 0;;
+             /cek|/perpanjang|/kunci|/buka|/hapus|/reset|/limit|/kuota) bot_pilih 0;;
              *) bot_tombol "${h}Ketik username (3-16 karakter, diawali huruf):" "$BOT_NAV";;
            esac;;
     hari)  bot_tombol "${h}Berapa hari? Tekan atau ketik angkanya:" "7=d:7|30=d:30|60=d:60|90=d:90" "$BOT_NAV";;
@@ -810,6 +880,7 @@ bot_jalankan() {   # bot_jalankan "<perintah>"  -> kirim hasil lalu tombol menu
     local jn=${a[2]:-}
     [[ -n $jn ]] || { if db_has "$SSHDB" 1 "${a[1]}"; then jn=ssh; else jn=xray; fi; }
     bot_aksi_menu "${a[1]}" "$jn"
+  elif [[ -n $BOT_ASAL ]]; then bot_submenu "$BOT_ASAL"
   else bot_menu "Lanjut?"; fi
 }
 
@@ -831,7 +902,7 @@ bot_isi() {   # bot_isi <nilai>  -> isi langkah yang sedang ditunggu
       BOT_ALUR+=" $v"
       case $c in
         /cek|/buka) bot_jalankan "$BOT_ALUR $BOT_JENIS";;
-        /kunci|/hapus) bot_minta "$BOT_ALUR $BOT_JENIS";;
+        /kunci|/hapus|/reset) bot_minta "$BOT_ALUR $BOT_JENIS";;
         /limit) bot_tanya limit;;
         /kuota) bot_tanya kuota;;
         /perpanjang) BOT_ALUR+=" $BOT_JENIS"; bot_tanya hari;;
@@ -868,8 +939,11 @@ bot_klik() {   # bot_klik <data tombol>
       { [[ $j == ssh ]] && db_has "$SSHDB" 1 "$u"; } || { [[ $j == xray ]] && db_has "$XDB" 2 "$u"; } || { bot_menu "Akun $u sudah tidak ada."; return; }
       BOT_JENIS=$j
       case $act in
+        qrtls|qrntls) [[ $j == xray ]] || { bot_menu; return; }
+          if [[ $act == qrtls ]]; then bot_qr "$u"; else bot_qr "$u" 80; fi
+          BOT_MSG=""; bot_aksi_menu "$u" xray;;   # menu aksi dipindah ke bawah foto
         renew) BOT_ALUR="/perpanjang $u $j"; bot_tanya hari;;
-        kunci|hapus) bot_minta "/$act $u $j";;
+        kunci|hapus|reset) bot_minta "/$act $u $j";;
         buka)  bot_jalankan "/buka $u $j";;
         limit) BOT_ALUR="/limit $u"; bot_tanya limit;;
         kuota) BOT_ALUR="/kuota $u"; bot_tanya kuota;;
@@ -893,6 +967,9 @@ bot_klik() {   # bot_klik <data tombol>
     m:renew)  bot_tanya_jenis /perpanjang;;
     m:status) bot_jalankan /status;;
     m:habis)  bot_habis;;
+    v:ssh|v:xray) bot_submenu "$v";;
+    o:ssh:*|o:xray:*) bot_pilihan "${v%%:*}" "${v#*:}";;
+    m:settings) bot_reset; BOT_ASAL=""; bot_tombol "⚙️ Settings" "Status=m:status|Restart=m:restart" "0. Kembali=x";;
     m:help)   bot_jalankan /help;;
     p:vmess|p:vless|p:trojan)
       [[ $BOT_TUNGGU == proto ]] || { bot_menu "Tombol sudah kedaluwarsa. Pilih menu:"; return; }
@@ -909,7 +986,7 @@ bot_klik() {   # bot_klik <data tombol>
     m:info)   bot_reset; bot_tombol "Daftar:" "🔐 Akun SSH=c:akun:ssh|🔐 SSH online=c:online:ssh" "🚀 Akun Xray=c:akun:xray|🚀 Xray online=c:online:xray" "📈 Trafik Xray=c:trafik" "⬅️ Menu=x";;
     m:kelola) bot_reset; bot_tombol "Kelola akun:" "🔒 Kunci=a:kunci|🔓 Buka=a:buka" "👥 Batas login=a:limit|📊 Kuota=a:kuota" "🗑 Hapus=a:hapus" "⬅️ Menu=x";;
     m:server) bot_reset; bot_tombol "Server:" "🔄 Restart=m:restart|💾 Backup=c:backup" "⬅️ Menu=x";;
-    m:restart) bot_reset; bot_tombol "Restart layanan mana?" "xray=s:xray|nginx=s:nginx|dropbear=s:dropbear" "ssh=s:ssh|sshws=s:sshws|cron=s:cron" "fail2ban=s:fail2ban|Semua=s:semua" "⬅️ Kembali=m:server|⬅️ Menu=x";;
+    m:restart) bot_reset; bot_tombol "Restart layanan mana?" "xray=s:xray|nginx=s:nginx|dropbear=s:dropbear" "ssh=s:ssh|sshws=s:sshws|cron=s:cron" "fail2ban=s:fail2ban|Semua=s:semua" "⬅️ Kembali=m:settings|⬅️ Menu=x";;
     c:akun:ssh|c:akun:xray|c:online:ssh|c:online:xray|c:trafik|c:backup) bot_jalankan "/${v/:/ }";;
     a:kunci|a:buka|a:hapus) bot_tanya_jenis "/$v";;
     a:limit)  bot_reset; BOT_ALUR=/limit; BOT_JENIS=ssh; bot_tanya user;;
@@ -939,7 +1016,7 @@ bot_proses() {   # bot_proses <chat> <pengirim> <waktu> <teks>
   [[ -z $BOT_MASUK ]] || BOT_SAMPAH+=("$BOT_MASUK")
   BOT_MASUK=""
   local k
-  if k=$(bot_tekan "$4"); then bot_reset; BOT_MSG=""; bot_klik "$k"; return; fi
+  if k=$(bot_tekan "$4"); then bot_reset; BOT_ASAL=""; BOT_MSG=""; bot_klik "$k"; return; fi
   case ${4,,} in
     /start) bot_daftar_perintah; bot_papan; bot_menu;;
     /menu) bot_papan; bot_menu;;
@@ -2579,6 +2656,7 @@ EOF
   xray_restart_checked || warn "Xray belum berjalan dengan konfigurasi dasar; melanjutkan..."
   xray_patch || { err "Gagal menambahkan stats API / SSH-WS ke Xray."; exit 1; }
   pasang_vnstat
+  pasang_qrencode
   torrent_set on || warn "Blokir torrent gagal diaktifkan (bisa dicoba lewat menu Settings)."
   setup_sshws || warn "Proxy SSH WebSocket gagal berjalan (cek: journalctl -u sshws)."
   if [[ -s $XDB ]]; then xray_sync || warn "Sinkronisasi akun Xray gagal; coba menu Settings > Sync Xray."; fi   # pemasangan ulang: akun lama dipulihkan
@@ -2613,6 +2691,7 @@ upgrade_all() {
   fi
 
   pasang_vnstat
+  pasang_qrencode
   msg "Memasang Dropbear..."
   setup_dropbear && fail2ban_dropbear || warn "Dropbear gagal dipasang (dilewati)."
   open_firewall
@@ -2775,6 +2854,9 @@ reboot_server() {
   systemctl reboot
 }
 
+pasang_qrencode() {   # untuk tombol QR di bot; gagal tidak menghentikan pemasangan
+  apt-get install -y qrencode || warn "qrencode gagal dipasang; tombol QR di bot tidak bisa dipakai."
+}
 pasang_vnstat() {
   apt-get install -y vnstat && systemctl enable --now vnstat || warn "vnStat gagal dipasang: trafik server tidak ditampilkan."
 }
