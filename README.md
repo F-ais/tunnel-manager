@@ -141,10 +141,11 @@ serta pengingat satu hari sebelum akun kadaluarsa.
 ### Bot admin
 
 Aktifkan lewat menu **3) Telegram > 5** atau `tunnel bot on`. Bot hanya menjawab chat pribadi dengan Chat ID yang
-tersimpan. Kirim `/menu` untuk memakai tombol, atau ketik perintah: `/ssh`, `/vmess`, `/vless`, `/trojan`, `/trial`, `/cek`, `/perpanjang`, `/status` (`/help`
-untuk contoh). Hapus akun dan reboot sengaja tidak disediakan.
+tersimpan. Kirim `/menu` untuk memunculkan keyboard menu di bawah layar, atau ketik perintah: `/ssh`, `/vmess`, `/vless`, `/trojan`, `/trial`, `/cek`, `/perpanjang`, `/status`, `/akun`, `/online`, `/trafik`, `/kunci`, `/buka`, `/hapus`,
+`/limit`, `/kuota`, `/restart`, `/backup` (`/help` untuk contoh). Hapus, kunci, dan restart meminta konfirmasi.
+`/backup` memakai passphrase backup otomatis yang tersimpan di server. Reboot sengaja tidak disediakan.
 
-- Aktifkan verifikasi dua langkah di Telegram: siapa pun yang menguasai akun itu bisa membuat akun di server.
+- Aktifkan verifikasi dua langkah di Telegram: siapa pun yang menguasai akun itu bisa membuat dan menghapus akun di server.
 - Password akun tersimpan di riwayat chat.
 - Satu token bot hanya untuk satu VPS; dua server dengan token yang sama akan saling berebut pesan.
 

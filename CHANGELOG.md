@@ -12,6 +12,11 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.25]
+
+### Diubah
+- Bot: menu utama pindah ke keyboard di bawah layar; pesan bertombol dilebarkan.
+
 ## [4.24]
 
 ### Ditambah

@@ -29,7 +29,7 @@
 set -u
 shopt -s extglob   # dipakai bingkai() untuk menghitung lebar tanpa kode warna
 
-VERSION=4.24
+VERSION=4.25
 BASE=/etc/tunnel
 CONF=$BASE/tunnel.conf
 SSHDB=$BASE/ssh.db          # user|exp|limit|status
@@ -481,6 +481,7 @@ bot_kirim() {   # pesan panjang dipecah per baris (batas Telegram 4096 karakter)
 # ---------- bot: tombol & tanya-jawab (tombol hanya menyusun perintah untuk bot_cmd) ----------
 BOT_ALUR=""; BOT_TUNGGU=""; BOT_WAKTU=0   # perintah yang sedang disusun, isian yang ditunggu, waktu terakhir
 BOT_NAV="⬅️ Kembali=b|✖️ Batal=x"
+BOT_GARIS="━━━━━━━━━━━━━━━━━━━━━━"   # melebarkan gelembung pesan beserta tombolnya
 BOT_MSG=""; BOT_KODE=""                   # pesan bertombol yang baru diklik; kode konfirmasi
 
 BOT_SAMPAH=()     # pertanyaan, menu, dan ketikan: dihapus begitu tidak dipakai
@@ -551,7 +552,8 @@ bot_tombol() {   # bot_tombol <teks> "Label=data|Label=data" ["baris 2" ...]
   local t=$1 kb; shift
   kb=$(printf '%s\n' "$@" | jq -Rsc '{inline_keyboard: (split("\n") | map(select(length>0) | split("|") | map(split("=") | {text: .[0], callback_data: .[1]})))}')
   local r="" id="" x lama=()
-  local data=(-d "chat_id=$TG_CHAT" --data-urlencode "text=$t" --data-urlencode "reply_markup=$kb")
+  local data=(-d "chat_id=$TG_CHAT" --data-urlencode "text=$t"$'\n'"$BOT_GARIS")
+  (( $# == 0 )) || data+=(--data-urlencode "reply_markup=$kb")
   if [[ -n $BOT_MSG ]]; then   # ubah pesan yang diklik; bila sudah hilang, kirim baru
     r=$(bot_api editMessageText 10 -d "message_id=$BOT_MSG" "${data[@]}")
     if jq -e '.ok == false' >/dev/null 2>&1 <<<"$r"; then r=""; else id=$BOT_MSG; fi
@@ -582,9 +584,34 @@ bot_ringkas() {   # ringkasan di atas menu utama
   (( habis == 0 )) || echo "⚠️ Habis ≤3 hari: $habis akun"
 }
 
-bot_menu() {
+bot_papan() {   # pasang keyboard menu di bawah layar (pesannya tidak dihapus agar keyboard bertahan)
+  local f=$BASE/bot.papan r id lama=""
+  [[ -f $f ]] && lama=$(<"$f")
+  r=$(bot_api sendMessage 10 -d "chat_id=$TG_CHAT" --data-urlencode "text=⌨️ Menu ada di bawah layar." --data-urlencode 'reply_markup={"keyboard":[[{"text":"🔐 Buat SSH"},{"text":"🚀 Buat Xray"},{"text":"⏱ Trial"}],[{"text":"🔍 Cek akun"},{"text":"📅 Perpanjang"},{"text":"📊 Status"}],[{"text":"👥 Info"},{"text":"🛠 Kelola"},{"text":"⚙️ Server"}]],"resize_keyboard":true,"is_persistent":true}')
+  id=$(bot_id "$r")
+  [[ -z $lama ]] || bot_hapus "$lama"
+  echo "$id" > "$f"
+}
+
+bot_tekan() {   # bot_tekan <teks>  -> teks tombol keyboard jadi data menu; gagal bila bukan tombol
+  case $1 in
+    "🔐 Buat SSH")   echo m:ssh;;
+    "🚀 Buat Xray")  echo m:xray;;
+    "⏱ Trial")       echo m:trial;;
+    "🔍 Cek akun")   echo m:cek;;
+    "📅 Perpanjang") echo m:renew;;
+    "📊 Status")     echo m:status;;
+    "👥 Info")       echo m:info;;
+    "🛠 Kelola")     echo m:kelola;;
+    "⚙️ Server")     echo m:server;;
+    *) return 1;;
+  esac
+}
+
+bot_menu() {   # ringkasan server; tombolnya ada di keyboard bawah
   bot_reset
-  bot_tombol "$(bot_ringkas)"$'\n\n'"${1:-Pilih menu:}" "🔐 Buat SSH=m:ssh|🚀 Buat Xray=m:xray" "⏱ Trial=m:trial|🔍 Cek akun=m:cek" "📅 Perpanjang=m:renew|📊 Status=m:status" "👥 Info=m:info|🛠 Kelola=m:kelola" "⚙️ Server=m:server"
+  [[ -f $BASE/bot.papan ]] || bot_papan
+  bot_tombol "$(bot_ringkas)"$'\n\n'"${1:-Pilih menu di bawah 👇}"
 }
 
 bot_kembali() {   # mundur satu langkah, sesuai langkah yang sedang ditunggu
@@ -813,9 +840,11 @@ bot_proses() {   # bot_proses <chat> <pengirim> <waktu> <teks>
   bot_buang_sementara
   [[ -z $BOT_MASUK ]] || BOT_SAMPAH+=("$BOT_MASUK")
   BOT_MASUK=""
+  local k
+  if k=$(bot_tekan "$4"); then bot_reset; BOT_MSG=""; bot_klik "$k"; return; fi
   case ${4,,} in
-    /start) bot_daftar_perintah; bot_menu;;
-    /menu) bot_menu;;
+    /start) bot_daftar_perintah; bot_papan; bot_menu;;
+    /menu) bot_papan; bot_menu;;
     /*) bot_reset; bot_ketik "$4";;   # perintah ketik tetap bisa
     *) if [[ -n $BOT_TUNGGU ]]; then bot_isi "$4"; else bot_menu; fi;;
   esac
@@ -876,6 +905,10 @@ bot_set() {   # bot_set on|off
     msg "Bot aktif. Kirim /menu ke bot Anda."
   else
     conf_set BOT off; BOT=off
+    if [[ -f $BASE/bot.papan && -n ${TG_TOKEN:-} ]]; then   # cabut keyboard menu
+      bot_api sendMessage 10 -o /dev/null -d "chat_id=$TG_CHAT" --data-urlencode "text=Bot admin dimatikan." --data-urlencode 'reply_markup={"remove_keyboard":true}'
+    fi
+    rm -f "$BASE/bot.papan"
     systemctl disable --now tunnel-bot >/dev/null 2>&1; rm -f "$BOT_UNIT" "$BASE/bot.offset"; systemctl daemon-reload
     msg "Bot dimatikan."
   fi
