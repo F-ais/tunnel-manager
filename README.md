@@ -138,6 +138,16 @@ tersebut, lalu masukkan token dan chat ID. Notifikasi dikirim saat akun dibuat,
 diperpanjang, dikunci, dihapus, kadaluarsa, kuota habis, batas login terlampaui,
 serta pengingat satu hari sebelum akun kadaluarsa.
 
+### Bot admin
+
+Aktifkan lewat menu **3) Telegram > 5** atau `tunnel bot on`. Bot hanya menjawab chat pribadi dengan Chat ID yang
+tersimpan. Kirim `/menu` untuk memakai tombol, atau ketik perintah: `/ssh`, `/vmess`, `/vless`, `/trojan`, `/trial`, `/cek`, `/perpanjang`, `/status` (`/help`
+untuk contoh). Hapus akun dan reboot sengaja tidak disediakan.
+
+- Aktifkan verifikasi dua langkah di Telegram: siapa pun yang menguasai akun itu bisa membuat akun di server.
+- Password akun tersimpan di riwayat chat.
+- Satu token bot hanya untuk satu VPS; dua server dengan token yang sama akan saling berebut pesan.
+
 ### Contoh sambungan klien
 
 - **Xray**: salin link `vless://`, `vmess://`, atau `trojan://` yang ditampilkan saat akun
@@ -185,17 +195,17 @@ Aktif secara default pada instalasi baru dan upgrade (bisa dimatikan). Pemblokir
 *best effort*: torrent yang terenkripsi penuh atau lewat port acak kadang lolos deteksi, dan **akun SSH tidak
 terpengaruh**.
 
-### Menu Settings
+### Menu 6) Settings
 
 | Menu | Fungsi |
 |---|---|
-| Status layanan | Ringkasan layanan, port, dan sisa masa sertifikat |
-| Restart semua / satu | Memuat ulang layanan. OpenSSH hanya di-reload agar sesi login tidak terputus; pemakaian Xray disimpan dulu sebelum restart |
-| Perpanjang TLS | Menjalankan `certbot renew`; ada opsi paksa perpanjang (perhatikan batas 5x/minggu Let's Encrypt) |
-| Ganti domain | Menambah domain baru ke Nginx, mengambil sertifikat, lalu berpindah. Bila gagal, konfigurasi lama dikembalikan otomatis |
-| Sinkron Xray | Menulis ulang daftar klien di config Xray sesuai database (berguna untuk memperbaiki ketidaksesuaian) |
-| Port Dropbear | Mengganti kedua port Dropbear (bawaan 109 dan 143): memeriksa bentrok dengan layanan lain atau proses yang sedang berjalan, memperbarui `ufw` dan fail2ban, dan memulihkan port lama otomatis bila Dropbear gagal start. Pilihan tersimpan sehingga tidak kembali ke bawaan saat `upgrade` |
-| Perbaiki Xray | Memperbaiki izin log/config untuk user layanan, memvalidasi konfigurasi, me-restart, dan menampilkan log bila Xray masih mati (juga: `tunnel fix`) |
+| Status | Ringkasan layanan, port, dan sisa masa sertifikat |
+| Restart All / Restart One | Memuat ulang layanan. OpenSSH hanya di-reload agar sesi login tidak terputus; pemakaian Xray disimpan dulu sebelum restart |
+| Renew TLS | Menjalankan `certbot renew`; ada opsi paksa perpanjang (perhatikan batas 5x/minggu Let's Encrypt) |
+| Change Domain | Menambah domain baru ke Nginx, mengambil sertifikat, lalu berpindah. Bila gagal, konfigurasi lama dikembalikan otomatis |
+| Sync Xray | Menulis ulang daftar klien di config Xray sesuai database (berguna untuk memperbaiki ketidaksesuaian) |
+| Dropbear Port | Mengganti kedua port Dropbear (bawaan 109 dan 143): memeriksa bentrok dengan layanan lain atau proses yang sedang berjalan, memperbarui `ufw` dan fail2ban, dan memulihkan port lama otomatis bila Dropbear gagal start. Pilihan tersimpan sehingga tidak kembali ke bawaan saat `upgrade` |
+| Fix Xray | Memperbaiki izin log/config untuk user layanan, memvalidasi konfigurasi, me-restart, dan menampilkan log bila Xray masih mati (juga: `tunnel fix`) |
 
 Setelah mengganti domain, UUID/password akun tetap sama tetapi **link harus dibagikan ulang**.
 

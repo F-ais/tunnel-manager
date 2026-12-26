@@ -12,6 +12,18 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [4.16]
+
+### Ditambah
+- Bot admin Telegram (menu 3 > 5 atau `tunnel bot on`): buat akun, trial, cek, perpanjang, dan status, lewat tombol (`/menu`) atau perintah ketik.
+
+## [4.15]
+
+### Diubah
+- Dasbor: baris `NAME` (mengulang judul) diganti `BACKUP`.
+- Nama akun yang hampir habis tampil di bawah `EXPIRING`.
+- README: nama menu Settings disamakan dengan yang tampil di layar.
+
 ## [4.14]
 
 ### Diubah
