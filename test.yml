@@ -1,0 +1,22 @@
+name: Uji
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pasang kebutuhan uji
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq openssl shellcheck
+      - name: Jalankan semua uji
+        run: sudo bash tests/run.sh

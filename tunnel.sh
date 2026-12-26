@@ -1154,7 +1154,7 @@ telegram_menu() {
     opsi 3 "Disable"
     opsi 4 "Scheduled Report (${REPORT:-off})"
     opsi 5 "Admin Bot (${BOT:-off})"
-    opsi 6 "Kontak Pelanggan (${KONTAK:-kosong})"
+    opsi 6 "Customer Contact (${KONTAK:-off})"
     sekat
     echo " Buat bot lewat @BotFather, cek chat ID"
     echo " di @userinfobot, lalu kirim satu pesan"
@@ -1165,7 +1165,7 @@ telegram_menu() {
     read -rp "$PILIH" c || return
     case $c in
       [1-6]) clear
-             case $c in 1) kepala "SET TOKEN & CHAT ID";; 2) kepala "SEND TEST";; 3) kepala "DISABLE TELEGRAM";; 5) kepala "ADMIN BOT";; 6) kepala "KONTAK PELANGGAN";; esac
+             case $c in 1) kepala "SET TOKEN & CHAT ID";; 2) kepala "SEND TEST";; 3) kepala "DISABLE TELEGRAM";; 5) kepala "ADMIN BOT";; 6) kepala "CUSTOMER CONTACT";; esac
              ( if [[ $c == 5 ]]; then
                  if [[ ${BOT:-off} == on ]]; then bot_set off; else bot_set on; fi
                else
@@ -1432,6 +1432,7 @@ _ssh_list() {
     if is_trial "$u"; then kiri="until $(date -d "@$(db_get "$TRIALDB" 1 "$u" 3)" +%H:%M)"; else kiri=$(sisa_hari "$exp"); fi
     echo "     $kiri"
   done < "$SSHDB"
+  (( no )) || echo " Belum ada akun."
   (( no )) && ringkas_akun "$SSHDB" 1 2 4 "$no"
 }
 ssh_list() { _ssh_list "$@" | bingkai "${JUDUL:-SSH ACCOUNT LIST}"; }
@@ -1463,7 +1464,7 @@ _ssh_check() {
     # IP hanya tampil bila lebih dari 3 sesi atau melewati batas
     [[ -n $warna && -n $ips ]] && ip_daftar "${ips//127.0.0.1(ws)/127.0.0.1 (ws)}"
   done < "$SSHDB"
-  [[ $found -eq 0 ]] && echo "Tidak ada user SSH yang sedang login."
+  [[ $found -eq 0 ]] && echo " Tidak ada user SSH yang sedang login."
   return 0
 }
 ssh_check() { _ssh_check "$@" | bingkai "SSH ONLINE USERS"; }
@@ -1637,7 +1638,7 @@ is_trial()      { [[ -f $TRIALDB ]] && db_has "$TRIALDB" 1 "$1"; }
 trial_forget()  { [[ -f $TRIALDB ]] && db_rm "$TRIALDB" 1 "$1"; return 0; }
 trial_pick() {   # pilih durasi -> $TRIAL_SECS
   local c
-  echo " [1] 1 hour   [2] 3 hours   [3] 1 day"
+  echo " (1) 1 hour   (2) 3 hours   (3) 1 day"
   tanya "Duration [1]" c
   case ${c:-1} in 1) TRIAL_SECS=3600;; 2) TRIAL_SECS=10800;; 3) TRIAL_SECS=86400;; *) err "Pilihan salah."; return 1;; esac
 }
@@ -1782,10 +1783,10 @@ pilih_proto() {   # pilih_proto <judul> <kata kerja>  -> $PROTO; kembali 3 bila 
   [[ -t 1 ]] && clear
   garis_akun "═"; printf '%*s%s%s%s\n' $(( ($(ui_w) - ${#1} - 2) / 2 )) "" "$o$B" "[ $1 ]" "$N"; garis_akun "═"
   garis_akun
-  printf ' %s%s.)  %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N"
+  printf ' %s(%s) %s%s\n' "$w" 1 "$2 VMess" "$N" "$w" 2 "$2 VLESS" "$N" "$w" 3 "$2 Trojan" "$N"
   garis_akun
   kembali
-  garis_akun
+  garis_akun "═"
   read -rp " ${G}Select Type [1-3, 0, x] :${N} " pc || return 3
   case $pc in 1) PROTO=vmess;; 2) PROTO=vless;; 3) PROTO=trojan;; 0|"") return 3;; x|X) return 4;; *) err "Pilihan salah."; return 1;; esac
 }
@@ -1832,6 +1833,7 @@ _xray_list() {
     pakai=$(qtxt "$q" "$used")
     printf "     %s%*s%s\n" "$kiri" $(( kanan - 5 - ${#polos} )) "$pakai" ""
   done < "$XDB"
+  (( no )) || echo " Belum ada akun."
   (( no )) && ringkas_akun "$XDB" 2 4 5 "$no"
 }
 xray_list() { _xray_list "$@" | bingkai "${JUDUL:-XRAY ACCOUNT LIST}"; }
@@ -1893,7 +1895,7 @@ _xray_check() {
     [[ -n $wip ]] && ip_daftar "$ips"   # lebih dari 3 IP atau melewati batas
     [[ $ips == 127.0.0.1 ]] && local_only=1
   done < "$XDB"
-  [[ $found -eq 0 ]] && echo "Tidak ada akun Xray aktif dalam $ACTIVE_WINDOW menit terakhir."
+  [[ $found -eq 0 ]] && printf ' %s\n' "Tidak ada akun Xray aktif dalam" "$ACTIVE_WINDOW menit terakhir."
   [[ $local_only -eq 1 ]] && warn "IP 127.0.0.1 = Xray belum memuat trustedXForwardedFor. Jalankan: bash tunnel.sh upgrade (koneksi baru akan menampilkan IP asli)."
   return 0
 }
@@ -1960,10 +1962,17 @@ xray_extra() {   # atur kuota
   local c g q used st p s
   q=$(db_get "$XDB" 2 "$U" 6); used=$(db_get "$XDB" 2 "$U" 7); st=$(db_get "$XDB" 2 "$U" 5)
   q=${q:-0}; used=${used:-0}
-  echo "Current Quota: $(qtxt "$q" "$used")"
-  echo " [1] Set Quota   [2] Add Quota   [3] Reset Usage"
-  echo " [4] Monthly Auto Reset (day: $(kv_get "$RESETDB" "$U" || true))"
-  echo " [5] IP Limit (now: $(kv_get "$IPDB" "$U" || true))"
+  local hr ip
+  hr=$(kv_get "$RESETDB" "$U" || true); ip=$(kv_get "$IPDB" "$U" || true)
+  {
+  echo " Current Quota: $(qtxt "$q" "$used")"
+  sekat
+  opsi 1 "Set Quota"
+  opsi 2 "Add Quota"
+  opsi 3 "Reset Usage"
+  opsi 4 "Monthly Auto Reset (day: ${hr:-off})"
+  opsi 5 "IP Limit (now: ${ip:-off})"
+  } | bingkai
   read -rp "$PILIH" c
   case $c in
     1) read -rp "Kuota baru GB (0 = tanpa batas, Enter = batal): " g; [[ -n $g ]] || { batal; return; };;
@@ -2072,8 +2081,12 @@ report_send() {
 report_setup() {
   local c r
   {
-  echo "Scheduled Report: ${REPORT:-off}"
-  echo " [1] Daily (07:07)   [2] Weekly (Monday 07:07)   [3] Disable   [4] Send Now"
+  echo " Scheduled Report: ${REPORT:-off}"
+  sekat
+  opsi 1 "Daily (07:07)"
+  opsi 2 "Weekly (Monday 07:07)"
+  opsi 3 "Disable"
+  opsi 4 "Send Now"
   } | bingkai "SCHEDULED REPORT"
   read -rp "$PILIH" c
   case $c in
@@ -2106,8 +2119,8 @@ log_menu() {
       0) return;;
       x|X) exit 0;;
       [1-7]) clear
-             local nama=("XRAY ERROR" "XRAY ACCESS" "NGINX ERROR" "SSH & DROPBEAR" "SSH-WS PROXY" "FAIL2BAN" "SCRIPT LOG")
-             kepala "${nama[c-1]}"; log_show "$c"; echo; pause;;
+             local isi nama=("XRAY ERROR" "XRAY ACCESS" "NGINX ERROR" "SSH & DROPBEAR" "SSH-WS PROXY" "FAIL2BAN" "SCRIPT LOG")
+             kepala "${nama[c-1]}"; isi=$(log_show "$c"); printf '%s\n' "${isi:- Belum ada log.}"; echo; pause;;
     esac
   done
 }
@@ -2210,7 +2223,7 @@ xray_top() {
   } | bingkai "XRAY TRAFFIC"
   read -rp "Nomor/username untuk riwayat 7 hari (Enter = lewati): " u
   [[ -n $u ]] || return 0
-  if [[ $u =~ ^[0-9]{1,2}$ ]] && (( 10#$u >= 1 && 10#$u <= no )); then u=${nama[10#$u - 1]}; fi
+  if [[ $u =~ ^[0-9]{1,2}$ ]] && (( 10#$u >= 1 && 10#$u <= ${#nama[@]} )); then u=${nama[10#$u - 1]}; fi
   db_has "$XDB" 2 "$u" || { err "Akun tidak ditemukan."; return; }
   for i in 6 5 4 3 2 1 0; do
     d=$(date -d "-$i days" +%F); v=$(db_get "$USAGE" 1 "$d:$u" 2 2>/dev/null); v=${v:-0}
@@ -2779,6 +2792,9 @@ EOF
 upgrade_all() {
   need_root; load_conf
   [[ -n $DOMAIN && -f $XCFG ]] || { err "Instalasi v1 tidak ditemukan. Jalankan: bash $0 install"; exit 1; }
+  # cadangan akun & pengaturan sebelum ada yang diubah; gagal = upgrade tidak dilanjutkan
+  backup_make "" pre-upgrade || { err "Backup gagal. Upgrade dibatalkan, belum ada yang diubah."; exit 1; }
+  msg "Cadangan sebelum upgrade: $BK_FILE"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y; apt-get install -y curl jq util-linux python3-systemd
   touch "$SSHDB" "$XDB" "$LOG"; chmod 600 "$CONF"
@@ -3126,7 +3142,7 @@ menu_block() {   # ditempel di bawah dasbor, dalam bingkai yang sama
 _svc_status() {
   local s
   for s in ssh dropbear nginx xray sshws cron fail2ban; do
-    if svc_up "$s"; then printf " ${G}●${N} %-10s ${G}active${N}\n" "$s"; else printf " ${R}●${N} %-10s ${R}down${N}\n" "$s"; fi
+    if svc_up "$s"; then printf " ${G}●${N} %-10s ${G}active${N}\n" "${s^^}"; else printf " ${R}●${N} %-10s ${R}down${N}\n" "${s^^}"; fi
   done
   sekat "SERVER"
   echo " Version      : $VERSION"
@@ -3161,7 +3177,7 @@ svc_restart_all() {
 }
 svc_restart_one() {
   local i s
-  for i in "${!SERVICES[@]}"; do printf " [%d] %s\n" "$((i + 1))" "${SERVICES[$i]}"; done
+  for i in "${!SERVICES[@]}"; do opsi "$((i + 1))" "${SERVICES[$i]^^}"; done | bingkai
   read -rp "Pilih nomor (Enter = batal): " i; [[ -n $i ]] || { batal; return; }
   [[ $i =~ ^[0-9]+$ ]] && (( i >= 1 && i <= ${#SERVICES[@]} )) || { err "Pilihan salah."; return; }
   s=${SERVICES[$((i - 1))]}
@@ -3309,7 +3325,7 @@ svc_fix() {   # periksa & perbaiki Xray yang mati
 }
 
 settings_menu() {
-  local c act md OPSI_W=13
+  local c act md OPSI_W=14
   while true; do
     clear
     if [[ ${MOTD:-on} == off ]]; then md=off; else md=on; fi
@@ -3320,7 +3336,7 @@ settings_menu() {
     opsi 3 "Restart One"  6 "Watchdog (${WATCHDOG:-on})"
     sekat "CONFIGURATION"
     opsi 7 "Change Domain" 10 "Anti-Torrent ($(torrent_state))"
-    opsi 8 "Renew TLS"     11 "Login Dashboard ($md)"
+    opsi 8 "Renew TLS"     11 "Login Dash ($md)"
     opsi 9 "Dropbear Port" 12 "Business Name"
     sekat
     kembali
@@ -3387,6 +3403,8 @@ backup_make() {   # backup_make <passphrase|""> [prefix]  -> hasil: $BK_FILE
     ls -1t "$BACKUP_DIR"/tunnel-backup-* 2>/dev/null | tail -n +11 | xargs -r rm -f
   elif [[ $prefix == auto-backup ]]; then
     ls -1t "$BACKUP_DIR"/auto-backup-* 2>/dev/null | tail -n +$((AUTOBACKUP_KEEP + 1)) | xargs -r rm -f
+  elif [[ $prefix == pre-upgrade ]]; then     # simpan 5 cadangan upgrade terbaru
+    ls -1t "$BACKUP_DIR"/pre-upgrade-* 2>/dev/null | tail -n +6 | xargs -r rm -f
   fi
   return 0
 }
@@ -3420,8 +3438,18 @@ backup_create() {
 
 _backup_list() {
   [[ -d $BACKUP_DIR ]] && [[ -n $(ls -A "$BACKUP_DIR" 2>/dev/null) ]] || { echo "Belum ada backup."; return; }
-  echo "Folder: $BACKUP_DIR"
-  ( cd "$BACKUP_DIR" && ls -lht --time-style=long-iso | awk 'NR>1{printf "  %-6s %s %s  %s\n",$5,$6,$7,$8}' )
+  echo " Folder: $BACKUP_DIR"
+  sekat
+  local f i=0
+  while IFS= read -r f; do i=$(( i + 1 )); baris_backup "$i" "$BACKUP_DIR/$f"; done < <(ls -1t "$BACKUP_DIR")
+}
+baris_backup() {   # baris_backup <nomor> <file>  -> jenis, waktu, ukuran; nama file di bawahnya
+  local f=$2 n=${2##*/} jenis=Manual
+  case $n in auto-backup-*) jenis=Auto;; pre-uninstall-*) jenis=Uninstall;; pre-upgrade-*) jenis=Upgrade;; pre-restore-*) jenis=Restore;; esac
+  printf '%4s %-9s %s %6s\n' "($1)" "$jenis" "$(date -r "$f" '+%F %H:%M')" "$(du -h --apparent-size "$f" | cut -f1)"
+  if (( ${#n} + 5 > $(ui_w) + 2 )) && [[ $n =~ ^(.+-)([0-9]{8}-.+)$ ]]; then
+    printf '     %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else printf '     %s\n' "$n"; fi
 }
 backup_list() { _backup_list "$@" | bingkai "${JUDUL:-BACKUP LIST}"; }
 
@@ -3494,9 +3522,13 @@ backup_restore() {
   command -v xray >/dev/null && [[ -f $XCFG ]] || { err "Xray belum terpasang. Pasang dulu: bash tunnel.sh install, lalu restore."; return; }
   local -a files; local i f t tgz pw a
   mapfile -t files < <(ls -1t "$BACKUP_DIR"/*.tar.gz "$BACKUP_DIR"/*.tar.gz.enc 2>/dev/null)
+  kepala "${JUDUL:-RESTORE BACKUP}"
   if (( ${#files[@]} > 0 )); then
-    echo "Backup di $BACKUP_DIR:"
-    for i in "${!files[@]}"; do printf "  [%d] %s\n" "$((i + 1))" "${files[$i]##*/}"; done
+    {
+    echo " Folder: $BACKUP_DIR"
+    sekat
+    for i in "${!files[@]}"; do baris_backup "$((i + 1))" "${files[$i]}"; done
+    } | bingkai
   fi
   echo "(Backup dari VPS lain: unggah dulu ke VPS ini, lalu isi path lengkapnya.)"
   read -rp "Nomor backup atau path file (Enter = batal): " i; [[ -n $i ]] || { batal; return; }

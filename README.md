@@ -100,6 +100,9 @@ bash tunnel.sh upgrade
 
 Akun lama tetap berfungsi; kuota akun lama otomatis menjadi tanpa batas.
 
+Sebelum mengubah apa pun, `upgrade` menyimpan cadangan `pre-upgrade-*.tar.gz` (tidak terenkripsi, hanya bisa
+dibaca root) di `/root/tunnel-backup/`. Lima cadangan terbaru disimpan.
+
 ## Penggunaan
 
 ```
@@ -125,7 +128,7 @@ Nama ISP diambil dari `ipinfo.io` dan disimpan 7 hari. Menu **7) Reboot Server**
 
 Setelah instalasi, dasbor langsung tampil setiap kali Anda login sebagai root lewat SSH
 (hanya sesi interaktif; `scp`/`sftp` dan akun tunnel tidak terpengaruh). Untuk mematikannya,
-gunakan menu **6) Settings > Login Dashboard** atau perintah `tunnel motd off`. Skrip pemicunya ada di
+gunakan menu **6) Settings > Login Dash** atau perintah `tunnel motd off`. Skrip pemicunya ada di
 `/etc/profile.d/tunnel-motd.sh`.
 
 Tampilan menyesuaikan lebar terminal: ringkas (42 kolom) untuk HP portrait, dan lebih lebar
@@ -288,6 +291,8 @@ Repositori menyertakan paket uji otomatis di folder `tests/`. Semua perintah sis
 bash tests/run.sh          # jalankan semuanya (sintaks, shellcheck bila ada, lalu semua test_*.sh)
 bash tests/test_backup.sh  # atau satu berkas saja
 ```
+
+GitHub Actions (`.github/workflows/test.yml`) menjalankan paket yang sama di setiap push dan pull request.
 
 Kebutuhan: `bash` 4+, `jq`, `openssl`, `tar`; sebaiknya dijalankan sebagai root (atau `/var/lock` dapat ditulis).
 

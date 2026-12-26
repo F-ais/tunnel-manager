@@ -12,6 +12,22 @@ wget -O tunnel.sh https://raw.githubusercontent.com/F-ais/tunnel-manager/main/tu
 bash tunnel.sh upgrade
 ```
 
+## [Belum dirilis]
+
+### Ditambah
+- `upgrade` membuat cadangan `pre-upgrade-*` lebih dulu (5 terbaru disimpan); bila backup gagal, upgrade dibatalkan.
+- GitHub Actions menjalankan `tests/run.sh` di setiap push dan pull request.
+
+### Diperbaiki
+- Menu Settings di layar 44 kolom: nomor kolom kanan tidak lagi menempel ("Login Dashboard" jadi "Login Dash").
+- Trafik Xray: riwayat bisa dipilih dengan nomor.
+
+### Tampilan
+- Format pilihan diseragamkan menjadi (1), (2), dan seterusnya.
+- Restart One, atur kuota, Scheduled Report, dan daftar backup memakai bingkai.
+- Pesan untuk daftar akun dan log yang kosong.
+- Nama layanan di Service Status memakai huruf besar; "Kontak Pelanggan" jadi "Customer Contact".
+
 ## [4.28]
 
 ### Menu Traffic (VPS)
